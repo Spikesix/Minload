@@ -1,0 +1,94 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "."
+
+Item {
+    id: page
+    property var shell
+    readonly property int lane: 900
+    readonly property string title: "Settings"
+    readonly property string subtitle: "Where things are saved, and how Minload behaves."
+    readonly property var shortcuts: [
+        ["Ctrl + 1 … 5", "Switch between Download, Convert, History, Engines, Settings"],
+        ["Ctrl + L", "Go to the link box"],
+        ["Ctrl + O", "Choose files to convert"],
+        ["Ctrl + Enter", "Preview, then download, from the link box"],
+        ["Ctrl + J", "Show or hide Activity"],
+        ["Esc", "Close a dialog or the Activity drawer"]
+    ]
+
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        clip: true
+        contentHeight: column.implicitHeight + 56
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: Scroller {}
+        ColumnLayout {
+            id: column
+            width: Math.min(900, flick.width - 56); x: (flick.width - width) / 2; y: 24
+            spacing: 14
+
+            StationPanel {
+                Layout.fillWidth: true
+                title: "Saving"; stop: "passed"; open: true
+                summary: "Used by Download and Convert unless you change it there."
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 8
+                    PathField { path: backend.folder; iconName: "folder"; Layout.fillWidth: true; Accessible.description: "Default output folder" }
+                    Btn { text: "Change…"; onClicked: page.shell.chooseOutputFolder() }
+                    Btn { iconName: "reveal"; tip: "Open this folder"; onClicked: backend.openOutput(backend.folder) }
+                }
+                Toggle { Layout.fillWidth: true; text: "Skip links already saved to the same folder"; note: "The default for new downloads. A small archive per format sits beside your files."; checked: backend.dedupeDefault; onToggled: backend.setDedupeDefault(checked) }
+            }
+
+            StationPanel {
+                Layout.fillWidth: true
+                title: "Portable data"; stop: "passed"; open: true
+                summary: "Settings, history and caches live beside Minload."
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 8
+                    PathField { path: backend.dataPath; iconName: "portable"; Layout.fillWidth: true; Accessible.description: "Portable data folder" }
+                    Btn { iconName: "reveal"; tip: "Open the data folder"; onClicked: backend.openData() }
+                }
+                Txt { Layout.fillWidth: true; tone: 3; font.pixelSize: Theme.tSmall; text: "Move or copy the whole Minload folder and everything comes along. Nothing is written to AppData, and previous AppData files are left untouched." }
+            }
+
+            StationPanel {
+                Layout.fillWidth: true
+                title: "Keyboard"; stop: "passed"; open: true
+                summary: "Every action is reachable without the mouse."
+                GridLayout {
+                    Layout.fillWidth: true; columns: 2; columnSpacing: 18; rowSpacing: 10
+                    Repeater {
+                        model: page.shortcuts.length * 2
+                        delegate: Item {
+                            required property int index
+                            readonly property var pair: page.shortcuts[Math.floor(index / 2)]
+                            readonly property bool keyCell: index % 2 === 0
+                            Layout.fillWidth: !keyCell
+                            Layout.preferredWidth: keyCell ? 140 : -1
+                            implicitHeight: 26
+                            Rectangle {
+                                visible: parent.keyCell
+                                height: 26; width: keyText.implicitWidth + 16; radius: 6
+                                color: Theme.inset; border.color: Theme.lineStrong
+                                Rectangle { anchors.bottom: parent.bottom; x: 1; width: parent.width - 2; height: 2; radius: 6; color: Theme.line }
+                                Text { id: keyText; anchors.centerIn: parent; anchors.verticalCenterOffset: 1; text: parent.parent.pair[0]; color: Theme.ink; font.family: Theme.sans; font.pixelSize: Theme.tMeta; font.weight: Font.DemiBold }
+                            }
+                            Text { visible: !parent.keyCell; anchors.verticalCenter: parent.verticalCenter; width: parent.width; text: parent.pair[1]; color: Theme.ink2; font.family: Theme.sans; font.pixelSize: Theme.tSmall; elide: Text.ElideRight }
+                        }
+                    }
+                }
+            }
+
+            StationPanel {
+                Layout.fillWidth: true
+                title: "About"; stop: "passed"; open: true
+                summary: "Minload Studio " + backend.appVersion + " beta · MIT licence"
+                Txt { Layout.fillWidth: true; tone: 2; font.pixelSize: Theme.tSmall; text: "A local front end for yt-dlp (Unlicense), FFmpeg (GPL builds from BtbN/FFmpeg-Builds) and Deno (MIT). Set in Overpass (SIL Open Font License). No accounts, no telemetry, no server." }
+            }
+        }
+    }
+}

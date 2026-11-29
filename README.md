@@ -1,47 +1,82 @@
-# Minload Studio (Minload)                <img src="https://github.com/Spikesix/Minload/blob/12ddb2ed47941d2a58f1048904cf3b4251791753/Source%20Code/Resources/ML.png" style="width: 100px; height: auto;" />
+# Minload Studio <img src="minload/assets/logo.png" alt="" width="48" align="right" />
 
-Minload Studio is an open-source application that provides a graphical user interface (GUI) for interacting with **yt-dlp** and **ffmpeg**. It allows users to download audio and video files and convert them into various formats. Minload Studio aims to simplify the process of using these powerful command-line tools by offering an intuitive, user-friendly interface.
+Minload Studio is a desktop app for downloading and converting media with **yt-dlp** and **FFmpeg**.
 
-**Version:** Minload Studio 25.0.1 - Beta
+**Version:** 26.2.0 Beta
+
+![Download page](docs/screenshots/06-download.png)
+
+## Download
+
+Get it from the [Releases page](https://github.com/Spikesix/Minload/releases/latest). There are two files; both contain the same app.
+
+- **`Minload-Studio-26.2.0-win64-Setup.exe`**: installer. Installs for the current user (no admin rights), adds a Start-menu entry and an uninstaller.
+- **`Minload-Studio-26.2.0-win64-portable.zip`**: portable. Extract it anywhere and run `Minload Studio.exe`. Settings, history and engines are kept in a `data` folder next to the program.
+
+Requires Windows 10 or 11 (64-bit). Python is not needed.
+
+The app is not code-signed, so Windows SmartScreen may show a warning on first run (**More info > Run anyway**).
 
 ## Features
-- **Audio Download & Conversion**: The current version (25.0.1 - Beta) supports downloading audio files and simultaneously converting them into a desired file format using ffmpeg.
-- **Integration with yt-dlp**: Uses yt-dlp for downloading media content from the internet.
-- **Easy-to-Use GUI**: Simplifies the interaction with yt-dlp and ffmpeg through an intuitive graphical interface.
 
-## Requirements
-- **Operating System**: Windows
+- Download video or audio from one or more links, playlists and channels
+- Preview a link before downloading (title, thumbnail, duration, available quality, size)
+- Progress bar, speed and time left for every download and conversion
+- Convert up to 20 local files to MP4, MKV, MOV, WebM, AVI, MP3, M4A, Opus, OGG, FLAC or WAV
+- History of downloads and conversions
+- First-run setup for the engines: use copies already installed on the computer, or download the official releases into Minload's folder
+- Engine version check and updates from inside the app
 
-## Dependencies
-  - [yt-dlp](https://github.com/yt-dlp/yt-dlp)
-  - [ffmpeg](https://ffmpeg.org/)
+## What changed from 25.0.1
 
-  Both **yt-dlp** and **ffmpeg** are open-source software. You can find their respective licenses below:
+Version 26.2 is a rewrite in Python and Qt Quick (PySide6). The 25.0.1 C++ version is still available in the [v25.0.1-beta release](https://github.com/Spikesix/Minload/releases/tag/v25.0.1-beta).
 
-  - [yt-dlp License](./licenses/yt-dlp/LICENSE)
-  - [ffmpeg License](./licenses/FFmpeg/LICENSE)
+| 25.0.1 | 26.2 |
+|---|---|
+| <img src="docs/screenshots/legacy/25.0.1-main.png" alt="25.0.1 main window" /> | <img src="docs/screenshots/06-download.png" alt="26.2 Download page" /> |
+| <img src="docs/screenshots/legacy/25.0.1-download.png" alt="25.0.1 download window" /> | <img src="docs/screenshots/15-engines.png" alt="26.2 Engines page" /> |
 
-## Installation
-1. **Download the installer** from the [Releases page](https://github.com/Spikesix/Minload/releases).
-2. Go to Assets and click to Minload.exe
-3. Run the `Minload.exe`.
-4. Follow the on-screen instructions to complete the installation.
+| | 25.0.1 | 26.2 |
+|---|---|---|
+| Downloads | Audio only | Video and audio, multiple links, playlists |
+| Progress | yt-dlp command output | Progress bar, speed, time left |
+| Conversion | Separate window | Batch conversion, up to 20 files |
+| yt-dlp / FFmpeg | Install manually and add to PATH | Detected automatically, or downloaded by the app |
+| History | No | Yes |
+| Distribution | Installer | Installer and portable zip |
 
-**Note**: Minload Studio requires both yt-dlp and ffmpeg to be installed on your system and added to the path. You can download them from the official links above.
+## Screenshots
 
-## Usage
-1. Launch **Minload Studio** from the desktop shortcut or start menu.
-2. Select the audio URL you want to download.
-3. Choose the output format for the audio conversion.
-4. Click **OK** to start the process.
-5. Once the download and conversion are complete, you can access the file in your designated output folder.
+| First run | Engines being downloaded |
+|---|---|
+| <img src="docs/screenshots/01-setup-guide.png" alt="First-run setup" /> | <img src="docs/screenshots/04-setup-downloading.png" alt="Engines downloading" /> |
 
-## Future Updates:
-Upcoming versions of Minload Studio will include additional features like video downloads, batch processing, and more extensive format support.
+| Setup finished | Settings |
+|---|---|
+| <img src="docs/screenshots/05-setup-ready.png" alt="Setup finished" /> | <img src="docs/screenshots/16-settings.png" alt="Settings" /> |
 
+## Engines
+
+Minload does not include the engines. On first run it finds copies already on the computer or downloads them from their official GitHub releases.
+
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp): downloading (required for Download)
+- [FFmpeg / FFprobe](https://github.com/BtbN/FFmpeg-Builds): merging and conversion (required for Download and Convert)
+- [Deno](https://github.com/denoland/deno): optional, needed by yt-dlp for some YouTube formats
+
+Downloaded engines are checked against the SHA-256 published on GitHub before use.
+
+## Building from source
+
+Requires Python 3.10–3.14.
+
+- Run from source on Windows: `START-MINLOAD.cmd` (creates a local `.venv` and installs PySide6). On Linux/macOS: `sh scripts/start-unix.sh`.
+- Tests: `CHECK-MINLOAD.cmd`, or `python -m unittest discover -s tests -v` and `python -m minload --smoke-test`.
+- Release build: `python -m pip install ".[build]"` then `python scripts/build.py`. This creates the portable zip and, if [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed, the installer (`scripts/Minload.iss`).
 
 ## License
-This project is licensed under the **MIT License**. See the [LICENSE](LICENSE) file for details .
+
+MIT, see [LICENSE](LICENSE). Release builds include Qt for Python (LGPL-3.0) and the Overpass font (SIL OFL 1.1).
 
 ## Acknowledgements
-Thanks to the developers of **yt-dlp** and **ffmpeg** for providing these powerful tools.
+
+Thanks to the developers of yt-dlp, FFmpeg and Deno.

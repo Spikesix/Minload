@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+*.spec
+
+data/
+# release outputs belong in GitHub Releases, not in the repository
+/Minload-Studio-*.zip
+/Minload-Studio-*-Setup.exe
+# design-tool working state
+.impeccable/
