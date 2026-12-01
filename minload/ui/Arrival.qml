@@ -35,7 +35,7 @@ Panel {
             Layout.fillWidth: true; spacing: 3
             Text {
                 Layout.fillWidth: true
-                text: a.stopped ? (a.total === 1 ? "Cancelled before it arrived" : "All " + a.total + " jobs were cancelled")
+                text: a.stopped ? (a.output ? "Stopped. What arrived before the stop is saved" : a.total === 1 ? "Cancelled before it arrived" : "All " + a.total + " jobs were cancelled")
                     : a.noneSaved ? (a.total === 1 ? "That job did not arrive" : "None of the " + a.total + " jobs arrived")
                     : a.allGood ? (a.total === 1 ? "Saved to " + a.base(a.folder) : a.total + " files saved to " + a.base(a.folder))
                     : a.saved + " of " + a.total + " saved to " + a.base(a.folder)

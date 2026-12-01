@@ -53,18 +53,22 @@ Item {
     readonly property var stops: [
         hasFiles && !tooMany ? "passed" : "current",
         !hasFiles || tooMany ? "ahead" : failed ? "failed" : inspected ? "passed" : "current",
+        adjust.stop,
         !inspected ? "ahead" : batchIds.length ? "passed" : "current",
         !batchIds.length ? "ahead" : batchActive ? "working" : "passed",
         !batchDone ? "ahead" : batchSaved === 0 ? (batchCancelled === batchJobs.length ? "warn" : "failed") : "current"
     ]
     function base(p) { var parts = decodeURIComponent(String(p)).split(/[\\/]/).filter(function(x) { return x.length }); return parts.length ? parts[parts.length - 1] : p }
     function choose(urls) {
-        files = urls; fmt = ""; backend.clearLocal()
+        files = urls; fmt = ""; adjust.reset(); backend.clearLocal()
         if (urls.length && urls.length <= 20) backend.inspectLocal(urls)
     }
     function removeAt(i) { var next = files.slice(); next.splice(i, 1); choose(next) }
     function reset() { choose([]); queuedKey = "" }
-    function start() { if (backend.convert(files, backend.folder, effectiveFmt)) { queuedKey = key; shell.revealActivity() } }
+    function start() {
+        if (!adjust.valid) { adjust.expanded = true; scrollTo(adjust); return }
+        if (backend.convert(files, backend.folder, effectiveFmt, adjust.value)) { queuedKey = key; shell.revealActivity() }
+    }
     function scrollTo(item) {
         if (!item) return
         glide.stop(); glide.to = Math.max(0, Math.min(item.y - 12, flick.contentHeight - flick.height)); glide.start()
@@ -78,11 +82,12 @@ Item {
             RouteStrip {
                 id: route
                 width: Math.min(900, parent.width - 56); x: (parent.width - width) / 2; y: 4
-                labels: ["Files", "Inspect", "Output", "Queue", "Saved"]
+                labels: ["Files", "Inspect", "Adjust", "Output", "Queue", "Saved"]
                 states: page.stops
                 details: [
                     !page.hasFiles ? "Drop or choose files" : page.tooMany ? page.files.length + " files, 20 max" : page.files.length + (page.files.length === 1 ? " file" : " files"),
                     page.inspecting ? "FFprobe is reading…" : page.failed ? "Could not read" : page.inspected ? (page.anyAudioOnly ? "Audio sources" : "Streams checked") : "",
+                    page.inspected ? adjust.routeText : "",
                     page.inspected ? page.effectiveFmt.toUpperCase() + (page.isAudioFmt ? " audio" : " video") : "",
                     page.batchActive ? Math.round(page.batchProgress) + "% · " + page.batchJobs.length + (page.batchJobs.length === 1 ? " job" : " jobs") : page.batchIds.length ? (page.batchSaved === page.batchJobs.length ? "Done" : page.batchCancelled > 0 && page.batchSaved + page.batchCancelled === page.batchJobs.length ? "Stopped" : (page.batchJobs.length - page.batchSaved - page.batchCancelled) + " failed") : "",
                     page.batchDone ? (page.batchSaved === page.batchJobs.length ? "In " + page.base(backend.folder) : page.batchCancelled === page.batchJobs.length ? "Cancelled" : page.batchSaved + " of " + page.batchJobs.length + " saved") : ""
@@ -91,8 +96,9 @@ Item {
                 onStationClicked: function(i) {
                     if (i === 0) { page.scrollTo(sourcePanel); if (!page.hasFiles) page.shell.chooseFiles() }
                     else if (i === 1) page.scrollTo(inspectPanel)
-                    else if (i === 2) page.scrollTo(outputPanel)
-                    else if (i === 3) page.shell.revealActivity()
+                    else if (i === 2) { if (adjust.unlocked) adjust.expanded = true; page.scrollTo(adjust) }
+                    else if (i === 3) page.scrollTo(outputPanel)
+                    else if (i === 4) page.shell.revealActivity()
                     else if (page.lastOutput) backend.revealOutput(page.lastOutput)
                 }
             }
@@ -240,10 +246,18 @@ Item {
                     }
                 }
 
+                ConvertAdjust {
+                    id: adjust
+                    Layout.fillWidth: true
+                    unlocked: page.inspected
+                    media: page.inspected ? backend.localMedia : []
+                    fmt: page.effectiveFmt; isAudio: page.isAudioFmt
+                }
+
                 StationPanel {
                     id: outputPanel
                     Layout.fillWidth: true
-                    title: "Output"; stop: page.stops[2]
+                    title: "Output"; stop: page.stops[3]
                     open: page.inspected
                     hint: "Unlocks once the files are inspected."
                     summary: "Each file gets a new name if one already exists."
@@ -304,7 +318,7 @@ Item {
                         Btn {
                             kind: "primary"; iconName: "convert"; implicitHeight: 44
                             text: "Convert " + (page.files.length === 1 ? "file" : page.files.length + " files")
-                            enabled: page.fmtValid && backend.readyConvert && !backend.installing && !page.inspecting
+                            enabled: page.fmtValid && backend.readyConvert && !backend.installing && !page.inspecting && adjust.valid
                             onClicked: page.start()
                         }
                     }

@@ -2,16 +2,16 @@
 
 Minload Studio is a desktop app for downloading and converting media with **yt-dlp** and **FFmpeg**.
 
-**Version:** 26.2.0 Beta
+**Version:** 26.3.0 Beta
 
-![Download page](docs/screenshots/06-download.png)
+![Download page, with Adjust open](docs/screenshots/06-download.png)
 
 ## Download
 
 Get it from the [Releases page](https://github.com/Spikesix/Minload/releases/latest). There are two files; both contain the same app.
 
-- **`Minload-Studio-26.2.0-win64-Setup.exe`**: installer. Installs for the current user (no admin rights), adds a Start-menu entry and an uninstaller.
-- **`Minload-Studio-26.2.0-win64-portable.zip`**: portable. Extract it anywhere and run `Minload Studio.exe`. Settings, history and engines are kept in a `data` folder next to the program.
+- **`Minload-Studio-26.3.0-win64-Setup.exe`**: installer. Installs for the current user (no admin rights), adds a Start-menu entry and an uninstaller.
+- **`Minload-Studio-26.3.0-win64-portable.zip`**: portable. Extract it anywhere and run `Minload Studio.exe`. Settings, history and engines are kept in a `data` folder next to the program.
 
 Requires Windows 10 or 11 (64-bit). Python is not needed.
 
@@ -21,20 +21,26 @@ The app is not code-signed, so Windows SmartScreen may show a warning on first r
 
 - Download video or audio from one or more links, playlists and channels
 - Preview a link before downloading (title, thumbnail, duration, available quality, size)
+- Optional adjustments for a download: a part of the video, playlist items, subtitles, file name style, speed limit
+- Write the title, artist, date and cover into downloaded files, and save the cover as a JPG beside them
 - Progress bar, speed and time left for every download and conversion
-- Convert up to 20 local files to MP4, MKV, MOV, WebM, AVI, MP3, M4A, Opus, OGG, FLAC or WAV
+- Convert up to 20 local files to MP4, MKV, MOV, WebM, AVI, MP3, M4A, Opus, OGG, FLAC or WAV, with optional trim, size, resolution, frame rate, audio track and volume adjustments
 - History of downloads and conversions
 - First-run setup for the engines: use copies already installed on the computer, or download the official releases into Minload's folder
 - Engine version check and updates from inside the app
 
-## What changed from 25.0.1
+## Changes
+
+See [CHANGELOG.md](CHANGELOG.md). Version 26.3 adds the Adjust step for downloads and conversions, embedded metadata and cover options, and fixes downloads into folders with long paths.
+
+### What changed from 25.0.1
 
 Version 26.2 is a rewrite in Python and Qt Quick (PySide6). The 25.0.1 C++ version is still available in the [v25.0.1-beta release](https://github.com/Spikesix/Minload/releases/tag/v25.0.1-beta).
 
-| 25.0.1 | 26.2 |
+| 25.0.1 | 26.3 |
 |---|---|
-| <img src="docs/screenshots/legacy/25.0.1-main.png" alt="25.0.1 main window" /> | <img src="docs/screenshots/06-download.png" alt="26.2 Download page" /> |
-| <img src="docs/screenshots/legacy/25.0.1-download.png" alt="25.0.1 download window" /> | <img src="docs/screenshots/15-engines.png" alt="26.2 Engines page" /> |
+| <img src="docs/screenshots/legacy/25.0.1-main.png" alt="25.0.1 main window" /> | <img src="docs/screenshots/06-download.png" alt="26.3 Download page" /> |
+| <img src="docs/screenshots/legacy/25.0.1-download.png" alt="25.0.1 download window" /> | <img src="docs/screenshots/15-engines.png" alt="26.3 Engines page" /> |
 
 | | 25.0.1 | 26.2 |
 |---|---|---|
@@ -55,6 +61,10 @@ Version 26.2 is a rewrite in Python and Qt Quick (PySide6). The 25.0.1 C++ versi
 |---|---|
 | <img src="docs/screenshots/05-setup-ready.png" alt="Setup finished" /> | <img src="docs/screenshots/16-settings.png" alt="Settings" /> |
 
+| Download: Adjust | Download: Output, with metadata and cover |
+|---|---|
+| <img src="docs/screenshots/06-download.png" alt="Adjust step of the Download page" /> | <img src="docs/screenshots/07-download-output.png" alt="Output step with the metadata and cover switches" /> |
+
 ## Engines
 
 Minload does not include the engines. On first run it finds copies already on the computer or downloads them from their official GitHub releases.
@@ -71,7 +81,7 @@ Requires Python 3.10–3.14.
 
 - Run from source on Windows: `START-MINLOAD.cmd` (creates a local `.venv` and installs PySide6). On Linux/macOS: `sh scripts/start-unix.sh`.
 - Tests: `CHECK-MINLOAD.cmd`, or `python -m unittest discover -s tests -v` and `python -m minload --smoke-test`.
-- Release build: `python -m pip install ".[build]"` then `python scripts/build.py`. This creates the portable zip and, if [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed, the installer (`scripts/Minload.iss`).
+- Release build: `python -m pip install ".[build]"` then `python scripts/build.py`. It runs the tests and the smoke test first and stops if any fails, then creates the portable zip and, if [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed, the installer (`scripts/Minload.iss`).
 
 ## License
 

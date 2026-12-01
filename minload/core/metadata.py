@@ -20,6 +20,7 @@ HINTS = (
     ('getaddrinfo failed', 'The site could not be reached. Check the network connection.'),
     ('timed out', 'The site took too long to answer. Try again in a moment.'),
     ('requested format is not available', 'That quality is not offered by the source. Choose Best, or a lower resolution.'),
+    ('mutagen', 'This copy of yt-dlp cannot add a cover to this format. Use the portable yt-dlp from Engines, or turn off the cover.'),
 )
 
 def friendly(message):
@@ -100,6 +101,7 @@ def remote(tools, url, playlist=False, on_stage=None):
     size = raw.get('filesize') or raw.get('filesize_approx')
     return {'title': str(raw.get('title') or 'Untitled media'), 'author': str(raw.get('uploader') or raw.get('channel') or raw.get('extractor_key') or ''),
             'duration': f'{count} items (preview up to 30)' if playlist else seconds_text(raw.get('duration')),
+            'seconds': float(raw.get('duration') or 0) if not playlist else 0,
             'thumbnail': thumb, 'heights': heights, 'video': bool(heights) or playlist, 'playlist': playlist,
             'count': int(count or 0), 'site': str(raw.get('extractor_key') or raw.get('webpage_url_domain') or ''), 'date': date,
             'size': human_size(size), 'url': url, 'infoFile': info_file, 'thumbnails': list(dict.fromkeys(([thumb] if thumb else []) + thumbs[::-1]))[:8],
@@ -151,6 +153,10 @@ def thumbnail(tools, source, seconds=None):
     except (OSError, subprocess.SubprocessError): return ''
     return str(target) if target.is_file() and target.stat().st_size else ''
 
+def eval_rate(text):
+    n, d = str(text or '0/1').split('/') if '/' in str(text or '') else (str(text or 0), '1')
+    return float(n) / float(d) if float(d) else 0.0
+
 def local(tools, source):
     raw=inspect_json([tools['ffprobe'],'-v','error','-show_format','-show_streams','-of','json',str(source)],20)
     streams=raw.get('streams',[]); fmt=raw.get('format',{})
@@ -164,7 +170,18 @@ def local(tools, source):
     if audio and audio.get('sample_rate'):
         try: rate = f"{int(audio['sample_rate'])/1000:g} kHz"
         except (TypeError, ValueError): pass
+    audios=[x for x in streams if x.get('codec_type')=='audio']
+    subs=[x for x in streams if x.get('codec_type')=='subtitle']
+    def track(i, s):
+        tags=s.get('tags') or {}; lang=str(tags.get('language') or '').strip()
+        name=str(tags.get('title') or '').strip()
+        parts=[f'Track {i+1}', lang if lang and lang!='und' else '', name[:24], s.get('codec_name','')]
+        return {'label':' · '.join(x for x in parts if x), 'codec':s.get('codec_name','')}
+    try: fps=round(eval_rate((video or {}).get('avg_frame_rate')),2)
+    except Exception: fps=0
     return {'title':Path(source).name,'duration':seconds_text(fmt.get('duration')), 'video':bool(video),'audio':bool(audio),
+            'seconds': seconds or 0, 'height': int((video or {}).get('height') or 0), 'fps': fps, 'videoCodec': (video or {}).get('codec_name',''),
+            'audioTracks': [track(i,s) for i,s in enumerate(audios)], 'subtitles': len(subs),
             'dimensions':f"{video.get('width','?')} × {video.get('height','?')}" if video else '',
             'codec':(video or audio or {}).get('codec_name','Unknown'), 'audioCodec': (audio or {}).get('codec_name',''), 'rate': rate,
             'size': human_size(fmt.get('size')), 'thumbnail': thumb, 'path': str(source)}

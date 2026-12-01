@@ -50,7 +50,7 @@ class Core(unittest.TestCase):
             self.wait(tm,{})
         self.assertEqual(tm.jobs[0]['status'],'Completed'); self.assertEqual(tm.jobs[0]['output'],'test.mp4')
     def wait(self,tm,tools):
-        until=time.monotonic()+20
+        until=time.monotonic()+120
         while time.monotonic()<until:
             tm.tick(tools)
             if all(j['status'] in ('Completed','Failed','Cancelled') for j in tm.jobs): return

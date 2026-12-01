@@ -102,10 +102,14 @@ class TaskManager:
                 emit(status='Completed',progress=100,detail=(f'{len(outputs)} file saved' if len(outputs)==1 else f'{len(outputs)} files saved') if outputs else 'Nothing new: already in this folder',output=outputs[-1] if outputs else '',speed='',eta='',stage='Saved' if outputs else 'Already in this folder')
             else:
                 target=converter.destination(payload['source'],payload['folder'],payload['fmt'])
+                adjust=payload.get('adjust') or {}
                 temp=Path(tempfile.mkdtemp(prefix='.minload-',dir=target.parent)); staged=temp/target.name
                 emit(status='Analyzing',progress=-1,stage='Reading the file')
-                try: seconds=converter.duration(tools,payload['source'])
-                except Exception: seconds=None
+                try: info=converter.probe(tools,payload['source'])
+                except Exception: info=None
+                # Checked before anything is written: a bad trim or size says why instead of failing mid-way.
+                args,notes,seconds=converter.plan(tools,payload['source'],staged,adjust,info)
+                for note in notes: emit(log='Note: '+note)
                 started=time.monotonic()
                 def on_line(line):
                     if line.startswith('speed='):
@@ -120,8 +124,9 @@ class TaskManager:
                         eta=clock(elapsed*(100-p)/p)+' left' if p>2 else ''
                         emit(progress=p,eta=eta,detail=eta)
                     elif '=' not in line: emit(log=line)
-                emit(status='Converting',progress=0 if seconds else -1,stage='Encoding to '+payload['fmt'].upper())
-                runner.run(converter.command(tools,payload['source'],staged),on_line)
+                copying='-c:v' in args and args[args.index('-c:v')+1]=='copy' or payload['fmt'] in converter.AUDIO_FORMATS and '-c:a' in args and args[args.index('-c:a')+1]=='copy'
+                emit(status='Converting',progress=0 if seconds else -1,stage=('Copying into ' if copying else 'Encoding to ')+payload['fmt'].upper())
+                runner.run(args,on_line)
                 # Publish without replacing an existing file, even if another app created it.
                 if not staged.is_file(): raise RuntimeError('No conversion output was produced.')
                 if runner.cancelled.is_set(): raise Cancelled()
@@ -131,8 +136,12 @@ class TaskManager:
                         try: shutil.copyfileobj(src,dst)
                         except Exception:
                             dst.close(); target.unlink(missing_ok=True); raise
-                emit(status='Completed',progress=100,detail='File saved',output=str(target),eta='',stage='Saved')
-        except Cancelled: emit(status='Cancelled',detail='Nothing was saved')
+                emit(status='Completed',progress=100,detail='File saved'+(' · '+notes[0] if notes else ''),output=str(target),eta='',stage='Saved')
+        except Cancelled:
+            # A playlist may have saved some items before the stop; say so instead of claiming nothing arrived.
+            kept=[o for o in outputs if Path(o).is_file()]
+            if kept: emit(status='Cancelled',detail=f'Stopped. {len(kept)} file{"s" if len(kept)>1 else ""} already saved',output=kept[-1],stage='Stopped')
+            else: emit(status='Cancelled',detail='Nothing was saved')
         except Exception as e:
             reason=next((l for l in reversed(job_logs) if l.startswith('ERROR')),'') or str(e)
             emit(status='Failed',detail=friendly(reason),log=str(e))

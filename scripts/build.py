@@ -5,6 +5,8 @@ Output:
   Minload-Studio-<version>-win64-portable.zip   at the project root, ready to hand out
   Minload-Studio-<version>-win64-Setup.exe      at the project root, when Inno Setup 6 is installed
 Run:  python -m pip install ".[build]"   then   python scripts/build.py   [--no-zip] [--no-installer]
+The build stops before anything is packaged if a regression test, the UI smoke test,
+or the smoke test of the built program fails.
 """
 from pathlib import Path
 import os, platform, shutil, subprocess, sys, zipfile
@@ -21,6 +23,27 @@ dist = root / 'dist'
 app_dir = dist / NAME
 arch = {'amd64': 'win64', 'x86_64': 'win64', 'arm64': 'arm64'}.get(platform.machine().lower(), platform.machine().lower())
 zip_path = root / f'Minload-Studio-{VERSION}-{arch}-portable.zip'
+
+
+def checked(args, what, **kw):
+    print(f'Checking: {what}', flush=True)
+    env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
+    try: code = subprocess.run(args, env=env, **kw).returncode
+    except (OSError, subprocess.TimeoutExpired) as e: code = str(e)
+    if code: raise SystemExit(f'Build stopped: {what} failed ({code}). Nothing was packaged.')
+
+
+def run_tests():
+    """Every regression test and the UI smoke test must pass before anything is built."""
+    checked([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests'], 'the regression tests', cwd=root, timeout=1800)
+    checked([sys.executable, '-m', 'minload', '--smoke-test'], 'the UI smoke test', cwd=root, timeout=300)
+
+
+def smoke_built():
+    """The built program must start and pass the same smoke test, with its own bundled Python."""
+    exe = app_dir / (NAME + ('.exe' if sys.platform == 'win32' else ''))
+    try: checked([str(exe), '--smoke-test'], 'the smoke test of the built program', cwd=app_dir, timeout=300)
+    finally: shutil.rmtree(app_dir / 'data', ignore_errors=True)   # created by that run; a release never ships one
 
 
 def version_file():
@@ -112,6 +135,6 @@ def installer():
 
 
 if __name__ == '__main__':
-    build(); notices()
+    run_tests(); build(); notices(); smoke_built()
     if '--no-zip' not in sys.argv: package()
     if sys.platform == 'win32' and '--no-installer' not in sys.argv: installer()

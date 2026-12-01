@@ -1,7 +1,7 @@
 ; Inno Setup 6 script. Run scripts/build.py first; it calls ISCC with /DAppVersion=<version> when Inno Setup is installed.
 ; Per-user install (no admin): Minload keeps its data folder beside the program, so it must live somewhere the user can write.
 #ifndef AppVersion
-  #define AppVersion "26.2.0"
+  #define AppVersion "26.3.0"
 #endif
 #define AppName "Minload Studio"
 #define AppExe "Minload Studio.exe"

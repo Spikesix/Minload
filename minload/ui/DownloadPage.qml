@@ -31,6 +31,9 @@ Item {
         return ["Best"].concat(all.filter(function(q) { return !top || parseInt(q) <= top }))
     }
     readonly property bool fixedAudioQuality: ["webm", "wav", "flac"].indexOf(fmt) >= 0
+    // Remembered between sessions. WAV and WebM have no place for a picture, so the cover switch rests there.
+    readonly property var extras: backend.downloadExtras
+    readonly property bool coverFits: ["wav", "webm"].indexOf(fmt) < 0
     readonly property var audioQualities: fixedAudioQuality ? ["Best"] : ["Best", "320", "256", "192", "128"]
 
     readonly property bool hasLinks: info.count > 0 && info.invalid.length === 0
@@ -59,20 +62,26 @@ Item {
     readonly property var stops: [
         hasLinks ? "passed" : "current",
         !hasLinks ? "ahead" : failed ? "failed" : previewed ? "passed" : skip ? "warn" : "current",
+        adjust.stop,
         !hasLinks || !ready ? "ahead" : batchIds.length ? "passed" : "current",
         !batchIds.length ? "ahead" : batchActive ? "working" : "passed",
         !batchDone ? "ahead" : batchSaved === 0 ? (batchCancelled === batchJobs.length ? "warn" : "failed") : "current"
     ]
     function folderName(p) { var parts = String(p).split(/[\\/]/).filter(function(x) { return x.length }); return parts.length ? parts[parts.length - 1] : p }
     function fileName(p) { return folderName(p) }
-    function reset() { links.text = ""; queuedText = ""; skip = false; backend.clearRemote(); links.forceActiveFocus() }
+    function reset() { links.text = ""; queuedText = ""; skip = false; adjust.reset(); backend.clearRemote(); links.forceActiveFocus() }
     function preview() { if (hasLinks && !inspecting) { skip = false; backend.inspectRemote(links.text, playlist.checked) } }
     function scrollTo(item) {
         if (!item) return
         glide.stop(); glide.to = Math.max(0, Math.min(item.y - 12, flick.contentHeight - flick.height)); glide.start()
     }
     function start() {
-        if (backend.download(links.text, backend.folder, audio ? "Audio" : "Video", fmt, quality, playlist.checked, dedupe.checked)) {
+        if (!adjust.valid) { adjust.expanded = true; scrollTo(adjust); return }
+        var options = Object.assign({}, adjust.value)
+        if (extras.metadata) options.metadata = true
+        if (extras.cover && coverFits) options.cover = true
+        if (extras.coverFile) options.coverFile = true
+        if (backend.download(links.text, backend.folder, audio ? "Audio" : "Video", fmt, quality, playlist.checked, dedupe.checked, options)) {
             queuedText = links.text; shell.revealActivity()
         }
     }
@@ -92,10 +101,12 @@ Item {
             RouteStrip {
                 id: route
                 width: Math.min(900, parent.width - 56); x: (parent.width - width) / 2; y: 4
+                labels: ["Source", "Inspect", "Adjust", "Output", "Queue", "Saved"]
                 states: page.stops
                 details: [
                     page.info.count === 0 ? "Paste a link" : page.info.invalid.length ? "Line " + page.info.invalid[0] + " is not a link" : page.info.unique + (page.info.unique === 1 ? " link" : " links"),
                     page.inspecting ? (backend.inspectStage || "Reading the source") + "…" : page.failed ? "Could not read it" : page.previewed ? (backend.preview.duration || "") : page.skip ? "Skipped" : page.hasLinks ? "Ready to preview" : "",
+                    page.ready && page.hasLinks ? adjust.routeText : "",
                     page.ready && page.hasLinks ? (page.audio ? "Audio" : "Video") + " · " + page.fmt.toUpperCase() + (page.quality !== "Best" ? " · " + page.quality : "") : "",
                     page.batchActive ? Math.round(page.batchProgress) + "% · " + page.batchJobs.length + (page.batchJobs.length === 1 ? " job" : " jobs") : page.batchIds.length ? (page.batchSaved === page.batchJobs.length ? "Done" : page.batchCancelled > 0 && page.batchSaved + page.batchCancelled === page.batchJobs.length ? "Stopped" : (page.batchJobs.length - page.batchSaved - page.batchCancelled) + " failed") : "",
                     page.batchDone ? (page.batchSaved === page.batchJobs.length ? "In " + page.folderName(backend.folder) : page.batchCancelled === page.batchJobs.length ? "Cancelled" : page.batchSaved + " of " + page.batchJobs.length + " saved") : ""
@@ -104,8 +115,9 @@ Item {
                 onStationClicked: function(i) {
                     if (i === 0) { page.scrollTo(sourcePanel); links.forceActiveFocus() }
                     else if (i === 1) { page.scrollTo(inspectPanel); if (page.hasLinks && !page.previewed && !page.skip) page.preview() }
-                    else if (i === 2) page.scrollTo(outputPanel)
-                    else if (i === 3) page.shell.revealActivity()
+                    else if (i === 2) { if (adjust.unlocked) adjust.expanded = true; page.scrollTo(adjust) }
+                    else if (i === 3) page.scrollTo(outputPanel)
+                    else if (i === 4) page.shell.revealActivity()
                     else if (page.lastOutput) backend.revealOutput(page.lastOutput)
                 }
             }
@@ -166,7 +178,7 @@ Item {
                                 leftPadding: 12; topPadding: 12; rightPadding: 8
                                 background: null
                                 Accessible.name: "Media links, one per line"
-                                onTextChanged: { page.info = backend.validateLinks(text); page.skip = false; backend.clearRemote() }
+                                onTextChanged: { page.info = backend.validateLinks(text); page.skip = false; adjust.reset(); backend.clearRemote() }
                                 Keys.onPressed: function(e) {
                                     if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && (e.modifiers & Qt.ControlModifier)) {
                                         e.accepted = true
@@ -321,10 +333,18 @@ Item {
                     }
                 }
 
+                DownloadAdjust {
+                    id: adjust
+                    Layout.fillWidth: true
+                    unlocked: page.hasLinks && page.ready
+                    audio: page.audio; fmt: page.fmt; playlist: playlist.checked
+                    seconds: page.previewed && !backend.preview.playlist ? (backend.preview.seconds || 0) : 0
+                }
+
                 StationPanel {
                     id: outputPanel
                     Layout.fillWidth: true
-                    title: "Output"; stop: page.stops[2]
+                    title: "Output"; stop: page.stops[3]
                     open: page.hasLinks && page.ready
                     hint: "Unlocks after the preview, or when you skip it."
                     summary: "Choose what to keep and where."
@@ -365,6 +385,30 @@ Item {
                                 }
                             }
                         }
+                        FieldLabel { text: "In the file" }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 10
+                            Toggle {
+                                objectName: "extraMetadata"; Layout.fillWidth: true
+                                text: "Write the title, artist and date"
+                                note: page.fmt === "wav" ? "WAV keeps the title, artist and date, without chapters." : page.fmt === "flac" ? "FLAC keeps the tags, without chapters." : "Also the album, description and chapters, where the source has them. A part has no chapters."
+                                checked: !!page.extras.metadata; onToggled: backend.setDownloadExtra("metadata", checked)
+                            }
+                            Toggle {
+                                objectName: "extraCover"; Layout.fillWidth: true
+                                text: "Add the cover picture"
+                                enabled: page.coverFits
+                                note: page.coverFits ? "Players and music apps show it as the artwork." : page.fmt.toUpperCase() + " has no room for a cover. Save it beside the file instead."
+                                checked: !!page.extras.cover && page.coverFits; onToggled: backend.setDownloadExtra("cover", checked)
+                            }
+                        }
+                        FieldLabel { text: "Beside it" }
+                        Toggle {
+                            objectName: "extraCoverFile"; Layout.fillWidth: true
+                            text: "Save the cover as a JPG image"
+                            note: "One image per downloaded file, named like it, in the same folder."
+                            checked: !!page.extras.coverFile; onToggled: backend.setDownloadExtra("coverFile", checked)
+                        }
                         FieldLabel { text: "Save to" }
                         RowLayout {
                             Layout.fillWidth: true; spacing: 8
@@ -387,7 +431,7 @@ Item {
                             kind: page.batchIds.length ? "secondary" : "primary"; iconName: page.batchIds.length ? "retry" : "download"
                             implicitHeight: 44
                             text: page.batchIds.length ? "Queue again" : (page.info.unique > 1 ? "Download " + page.info.unique + " " : "Download ") + (page.audio ? (page.info.unique > 1 ? "audio files" : "audio") : page.info.unique > 1 ? "videos" : "video")
-                            enabled: page.hasLinks && page.ready && backend.readyDownload && !backend.installing
+                            enabled: page.hasLinks && page.ready && backend.readyDownload && !backend.installing && adjust.valid
                             onClicked: page.start()
                         }
                     }

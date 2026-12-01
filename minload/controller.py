@@ -10,7 +10,8 @@ from .core.history import History
 from .core.paths import data_root, project_root
 
 FINAL = ('Completed','Failed','Cancelled')
-APP_VERSION = '26.2'
+APP_VERSION = '26.3'
+DOWNLOAD_EXTRAS = ('metadata', 'cover', 'coverFile')
 ENGINE_INFO = {
     'yt-dlp': {'name': 'yt-dlp', 'role': 'Reads links and downloads media', 'needed': 'Download',
                'plain': 'Reads a link (YouTube and over a thousand other sites) and downloads the video or audio.',
@@ -27,8 +28,24 @@ ENGINE_INFO = {
 def display_title(path):
     """A readable title for a local file, without the id/profile tags Minload adds to downloads."""
     stem=Path(path).stem
-    clean=re.sub(r'\s*\[[A-Za-z0-9_-]{5,}\]\s*\[(?:video|audio)-[a-z0-9]+-[a-z0-9]+\](?:\s*\(\d+\))?$','',stem).strip()
+    clean=re.sub(r'\s*\[[A-Za-z0-9_-]{5,}\]\s*\[(?:video|audio)-[a-z0-9]+-[a-z0-9]+\](?:\s*\[part [0-9hms]+-(?:[0-9hms]+|end)\])?(?:\s*\(\d+\))?$','',stem).strip()
     return clean or stem
+
+def adjust_label(adjust):
+    """The few words History and Activity show after the profile, so an adjusted job never looks like a plain one."""
+    from .core import timecode
+    a=adjust or {}; bits=[]
+    try:
+        s,e=timecode.parse(a.get('start')),timecode.parse(a.get('end'))
+        if s or e is not None: bits.append(f'{timecode.clock(s or 0)}–{timecode.clock(e) if e is not None else "end"}')
+    except ValueError: pass
+    if a.get('copy'): bits.append('original quality')
+    if a.get('sizeMb'): bits.append(f'≤ {float(a["sizeMb"]):g} MB')
+    if a.get('height'): bits.append(f'{a["height"]}p')
+    if a.get('subtitles') is True: bits.append('subtitles')
+    if a.get('mute'): bits.append('no sound')
+    if a.get('normalize'): bits.append('even volume')
+    return ''.join(' · '+b for b in bits[:3])
 
 def reduce_motion():
     """Honour the operating system's 'show animations' preference where it can be read."""
@@ -178,6 +195,10 @@ class Controller(QObject):
     def firstRun(self): return self.settings.get('onboarded','false')!='true'
     @Property(bool,notify=settingsChanged)
     def dedupeDefault(self): return self.settings.get('dedupe','true')!='false'
+    @Property('QVariantMap',notify=settingsChanged)
+    def downloadExtras(self):
+        """Remembered switches for what goes into, and beside, every downloaded file. All off until chosen."""
+        return {k:self.settings.get('download/'+k,'false')=='true' for k in DOWNLOAD_EXTRAS}
     @Property(str,constant=True)
     def dataPath(self): return str(self.root)
     @Property(str,constant=True)
@@ -241,6 +262,9 @@ class Controller(QObject):
         if url.isLocalFile() and Path(url.toLocalFile()).is_dir(): self.settings.set_folder(url.toLocalFile()); self.settingsChanged.emit()
     @Slot(bool)
     def setDedupeDefault(self,value): self.settings.set('dedupe','true' if value else 'false'); self.settingsChanged.emit()
+    @Slot(str,bool)
+    def setDownloadExtra(self,name,value):
+        if name in DOWNLOAD_EXTRAS: self.settings.set('download/'+name,'true' if value else 'false'); self.settingsChanged.emit()
     @Slot()
     def finishOnboarding(self): self.settings.set('onboarded','true'); self.settingsChanged.emit()
     @Slot(result=str)
@@ -298,37 +322,40 @@ class Controller(QObject):
         threading.Thread(target=work,daemon=True).start()
 
     # ---- jobs --------------------------------------------------------------
-    @Slot(str,str,str,str,str,bool,bool,result=bool)
-    def download(self,urls,folder,kind,fmt,quality,playlist,dedupe):
+    @Slot(str,str,str,str,str,bool,bool,'QVariantMap',result=bool)
+    def download(self,urls,folder,kind,fmt,quality,playlist,dedupe,adjust=None):
         try:
             if self._busy or not self.readyDownload: raise ValueError('Set up yt-dlp, FFmpeg and FFprobe in Engines first.')
             entries=list(dict.fromkeys(x.strip() for x in urls.splitlines() if x.strip()))
             if not entries: raise ValueError('Enter at least one link.')
-            for url in entries: downloader.command(self.tools,url,folder,kind,fmt,quality,playlist,dedupe)
-            profile=f'{fmt.upper()} · {quality if quality!="Best" else "best quality"}'
+            adjust={k:v for k,v in dict(adjust or {}).items() if v not in (None,'',False,0)}
+            for url in entries: downloader.command(self.tools,url,folder,kind,fmt,quality,playlist,dedupe,adjust=adjust)
+            profile=f'{fmt.upper()} · {quality if quality!="Best" else "best quality"}'+adjust_label(adjust)
             ids=[]
             import time as _t
             info=self._preview.get('infoFile','')
             fresh=bool(info) and not playlist and Path(info).is_file() and _t.time()-Path(info).stat().st_mtime<2*3600
             for i,url in enumerate(entries):
-                payload=dict(url=url,folder=folder,kind=kind,fmt=fmt,quality=quality,playlist=playlist,dedupe=dedupe)
+                payload=dict(url=url,folder=folder,kind=kind,fmt=fmt,quality=quality,playlist=playlist,dedupe=dedupe,adjust=adjust)
                 if fresh and self._preview.get('url')==url: payload['info_json']=info
                 ids.append(self.manager.add('Download',self._preview.get('title',url) if self._preview.get('url')==url else url,payload,profile)['id'])
             self._batches['Download']=ids
             self.publish(); self.message(f'{len(entries)} download{"s" if len(entries)>1 else ""} added to the queue.','success'); return True
         except Exception as e: self.message(str(e),'error'); return False
-    @Slot('QVariantList',str,str,result=bool)
-    def convert(self,urls,folder,fmt):
+    @Slot('QVariantList',str,str,'QVariantMap',result=bool)
+    def convert(self,urls,folder,fmt,adjust=None):
         try:
             if self._busy or not self.readyConvert: raise ValueError('Set up FFmpeg and FFprobe in Engines first.')
             files=self._files(urls)
             if not files: raise ValueError('Choose media files first.')
             if len(files)>20: raise ValueError('Choose up to 20 files per batch.')
             for f in files: converter.destination(f,folder,fmt)
+            adjust={k:v for k,v in dict(adjust or {}).items() if v not in (None,'',False) or k=='subtitles'}
+            converter.clean(adjust)
             if self._local and len(self._local)==len(files):
                 if fmt not in converter.AUDIO_FORMATS and any(not x['video'] for x in self._local): raise ValueError('At least one file has no video stream. Choose an audio format.')
                 if fmt in converter.AUDIO_FORMATS and any(not x['audio'] for x in self._local): raise ValueError('At least one file has no audio stream.')
-            ids=[self.manager.add('Convert',display_title(f),dict(source=f,folder=folder,fmt=fmt),f'{Path(f).suffix[1:].upper() or "FILE"} → {fmt.upper()}')['id'] for f in files]
+            ids=[self.manager.add('Convert',display_title(f),dict(source=f,folder=folder,fmt=fmt,adjust=adjust),f'{Path(f).suffix[1:].upper() or "FILE"} → {fmt.upper()}'+adjust_label(adjust))['id'] for f in files]
             self._batches['Convert']=ids
             self.publish(); self.message(f'{len(files)} conversion{"s" if len(files)>1 else ""} added to the queue.','success'); return True
         except Exception as e: self.message(str(e),'error'); return False
