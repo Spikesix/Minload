@@ -1,9 +1,10 @@
 """Qt adapter for the independent media engines. All network and engine work stays off the GUI thread."""
-import os, platform, queue, re, subprocess, sys, threading
+import hashlib, os, platform, queue, re, subprocess, sys, threading
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Slot, Property, QTimer, QStandardPaths, QUrl, QAbstractListModel, QModelIndex, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from .core import downloader, converter, dependencies, metadata
+from .core import sources as sources_mod
 from .core.task_manager import TaskManager
 from .core.settings import Settings
 from .core.history import History
@@ -84,7 +85,7 @@ class Controller(QObject):
         self.history=History(self.root/'history.sqlite3'); self._notice=''; self._tone='info'; self._busy=False; self.dep_events=queue.Queue()
         self._preview={}; self._local=[]; self._running=set(); self._errors={'remote':'','local':''}; self._gen={'remote':0,'local':0}; self._inspection_workers=0
         self._versions={}; self._version_cache={}; self._updates={}; self._checking=False
-        self._setup_log=[]; self._setup_progress=-1.0; self._setup_bundle=''; self._setup_steps={}; self._batches={'Download':[],'Convert':[]}
+        self._setup_log=[]; self._setup_progress=-1.0; self._setup_bundle=''; self._setup_steps={}; self._batches={'Download':[],'Convert':[]}; self._lists=[]
         self._reduce=reduce_motion()
         self.changed.connect(self.toolsChanged); self.previewChanged.connect(self.toolsChanged)
         self._resolve()
@@ -358,6 +359,37 @@ class Controller(QObject):
             ids=[self.manager.add('Convert',display_title(f),dict(source=f,folder=folder,fmt=fmt,adjust=adjust),f'{Path(f).suffix[1:].upper() or "FILE"} → {fmt.upper()}'+adjust_label(adjust))['id'] for f in files]
             self._batches['Convert']=ids
             self.publish(); self.message(f'{len(files)} conversion{"s" if len(files)>1 else ""} added to the queue.','success'); return True
+        except Exception as e: self.message(str(e),'error'); return False
+    @Slot('QVariantList',result='QVariantList')
+    def loadPlaylists(self,sources):
+        """Playlists from dropped or chosen files and folders, or a pasted share link. Read on the spot: these are small files."""
+        paths=[s if sources_mod.share_link(s) else QUrl(s).toLocalFile() or s for s in map(str,sources)]
+        try: self._lists=sources_mod.load(paths)
+        except ValueError as e: self._lists=[]; self.message(str(e),'error')
+        return [{'name':p['name'],'count':len(p['urls']),'search':p['search']} for p in self._lists]
+    @Slot('QVariantList',str,str,str,str,bool,'QVariantMap',result=bool)
+    def downloadPlaylists(self,picks,folder,kind,fmt,quality,dedupe,adjust=None):
+        """One job per ticked playlist, into a folder named after it, with that name as the album."""
+        try:
+            if self._busy or not self.readyDownload: raise ValueError('Set up yt-dlp, FFmpeg and FFprobe in Engines first.')
+            chosen=[(self._lists[int(p['index'])],str(p.get('name') or '').strip()) for p in picks]
+            if not chosen: raise ValueError('Tick at least one playlist.')
+            names=[n or p['name'] for p,n in chosen]
+            if len({sources_mod.folder_name(n).lower() for n in names})<len(names): raise ValueError('Two playlists would share a folder. Rename one of them.')
+            adjust={k:v for k,v in dict(adjust or {}).items() if v not in (None,'',False,0)}
+            cache=self.root/'cache'/'playlists'; cache.mkdir(parents=True,exist_ok=True)
+            jobs=[]
+            for (p,_),name in zip(chosen,names):
+                target=Path(folder)/sources_mod.folder_name(name); target.mkdir(parents=True,exist_ok=True)
+                text='\n'.join(p['urls'])+'\n'
+                # Named by content, so a retry or the same playlist queued again reuses one file.
+                batch=cache/(hashlib.sha1(text.encode()).hexdigest()+'.txt'); batch.write_text(text,encoding='utf-8')
+                payload=dict(url='',folder=str(target),kind=kind,fmt=fmt,quality=quality,dedupe=dedupe,adjust=adjust,batch=str(batch),album=name,search=p['search'],count=len(p['urls']))
+                downloader.command(self.tools,**{k:v for k,v in payload.items() if k!='count'})
+                jobs.append((name,payload))
+            profile=f'{fmt.upper()} · {quality if quality!="Best" else "best quality"}'+adjust_label(adjust)
+            self._batches['Download']=[self.manager.add('Download',n,pl,profile)['id'] for n,pl in jobs]
+            self.publish(); self.message(f'{len(jobs)} playlist{"s" if len(jobs)>1 else ""} added to the queue.','success'); return True
         except Exception as e: self.message(str(e),'error'); return False
     @Slot(str)
     def cancel(self,ident):

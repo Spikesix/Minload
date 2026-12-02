@@ -51,8 +51,10 @@ class TaskManager:
             self.events.put((job['id'],kw))
         try:
             if job['kind']=='Download':
-                args=downloader.command(tools,**payload)
-                state={'part':0,'parts':1,'stage':''}
+                args=downloader.command(tools,**{k:v for k,v in payload.items() if k!='count'})
+                state={'part':0,'parts':1,'stage':'','skipped':0,'errors':0}
+                total=payload.get('count') or 0
+                def counted(): return f"{min(total,len(outputs)+state['skipped']+state['errors']+1)} of {total}" if total else ''   # the song in progress
                 def stage(text):
                     if text and text!=state['stage']: state['stage']=text; emit(stage=text)
                 def on_line(line):
@@ -67,7 +69,8 @@ class TaskManager:
                             emit(part=state['part'],parts=state['parts'])
                         if 'stage' in e: stage(e['stage'])
                         emit(log=e.get('log',line)); return
-                    if 'skipped' in e: stage(e['stage']); emit(log=line); return
+                    if 'skipped' in e: state['skipped']+=1; stage(e['stage']); emit(log=line); return
+                    if line.startswith('ERROR:'): state['errors']+=1
                     if 'title' in e:
                         if job['title']==payload.get('url') and e['title']: job['title']=e['title']; emit(title=e['title'])
                     elif 'file' in e:
@@ -85,7 +88,7 @@ class TaskManager:
                             size=f"{e.get('done',0)/1048576:.1f} of {e['total']/1048576:.1f} MB"
                         p=e['progress']
                         overall=((state['part']-1)+p/100)/max(1,state['parts'])*100 if p>=0 else -1
-                        emit(status=e['phase'],progress=overall,partProgress=p,detail='  ·  '.join(x for x in (speed,eta) if x),speed=speed,eta=eta,size=size)
+                        emit(status=e['phase'],progress=overall,partProgress=p,detail='  ·  '.join(x for x in (counted(),speed,eta) if x),speed=speed,eta=eta,size=size)
                     else:
                         text=downloader.stage_of(line)
                         if text and not state['part'] and downloader.stage_rank(text)>=downloader.stage_rank(state['stage']): stage(text)
@@ -94,12 +97,16 @@ class TaskManager:
                 try: runner.run(args,on_line)
                 except Cancelled: raise
                 except RuntimeError:
-                    if not payload.get('info_json') or outputs: raise
-                    # The saved preview may have expired (stream links are short-lived); read the link again once.
-                    retry=dict(payload); retry.pop('info_json',None); state.update(part=0,parts=1,stage='')
-                    emit(stage='Reading the link again',progress=-1,log='Saved preview was refused; reading the link again.')
-                    runner.run(downloader.command(tools,**retry),on_line)
-                emit(status='Completed',progress=100,detail=(f'{len(outputs)} file saved' if len(outputs)==1 else f'{len(outputs)} files saved') if outputs else 'Nothing new: already in this folder',output=outputs[-1] if outputs else '',speed='',eta='',stage='Saved' if outputs else 'Already in this folder')
+                    # A saved playlist with dead links still counts as done when the rest arrived or was already there.
+                    if payload.get('batch') is not None and (outputs or state['skipped']): pass
+                    elif not payload.get('info_json') or outputs: raise
+                    else:
+                        # The saved preview may have expired (stream links are short-lived); read the link again once.
+                        retry=dict(payload); retry.pop('info_json',None); state.update(part=0,parts=1,stage='')
+                        emit(stage='Reading the link again',progress=-1,log='Saved preview was refused; reading the link again.')
+                        runner.run(downloader.command(tools,**retry),on_line)
+                missed=f" · {state['errors']} could not be saved" if state['errors'] else ''
+                emit(status='Completed',progress=100,detail=((f'{len(outputs)} file saved' if len(outputs)==1 else f'{len(outputs)} files saved') if outputs else 'Nothing new: already in this folder')+missed,output=outputs[-1] if outputs else '',speed='',eta='',stage='Saved' if outputs else 'Already in this folder')
             else:
                 target=converter.destination(payload['source'],payload['folder'],payload['fmt'])
                 adjust=payload.get('adjust') or {}

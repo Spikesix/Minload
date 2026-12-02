@@ -72,8 +72,10 @@ def clean(adjust, kind='Video', playlist=False):
             'subLangs': langs, 'autoSubs': bool(a.get('autoSubs')), 'rate': rate, 'name': name, 'exact': bool(a.get('exact')) and kind == 'Video',
             'metadata': bool(a.get('metadata') or a.get('embed')), 'cover': bool(a.get('cover') or a.get('embed')), 'coverFile': bool(a.get('coverFile'))}
 
-def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True, info_json=None, adjust=None):
-    if not valid_url(url):
+def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True, info_json=None, adjust=None, batch=None, album=None, search=False):
+    """`batch` is a file of links (one playlist from sources.py) read instead of `url`; `album` is that playlist's name;
+    `search` means each link is a search whose first result is the song."""
+    if batch is None and not valid_url(url):
         raise ValueError('Enter a valid HTTP or HTTPS media URL.')
     if kind not in ('Audio', 'Video') or fmt not in (AUDIO if kind == 'Audio' else VIDEO):
         raise ValueError('Unsupported output format.')
@@ -125,12 +127,22 @@ def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True,
             # Music players group by album: a track without one is filed under the playlist it came from.
             # The regex needs a value, so an item outside any playlist keeps no album rather than an empty one.
             args += ['--parse-metadata', '%(album,series,playlist_title|)s:(?P<meta_album>.+)']
+        elif kind == 'Audio' and album:
+            # A literal for yt-dlp: '%' and ':' escaped, '#' so a one-word name is not read as a field name, and an
+            # explicit stage so a name like "video: x" is not read as one. The track's own album still comes first.
+            literal = '#' + album.replace('%', '%%').replace(':', '\\:')
+            args += ['--parse-metadata', f'pre_process:{literal}:#(?P<meta_album>.+)',
+                     '--parse-metadata', 'pre_process:%(album,series|)s:(?P<meta_album>.+)']
     if a['cover'] and fmt in COVER_FORMATS: args += ['--embed-thumbnail']
     if a['coverFile']:
         # One JPG beside each file, named like it. JPG because many players and file managers do not read WebP;
         # no playlist-level image, so a playlist folder holds exactly one picture per item.
         args += ['--write-thumbnail', '--convert-thumbnails', 'jpg', '--no-write-playlist-metafiles']
     if a['rate']: args += ['--limit-rate', f'{a["rate"]}M']
+    if search: args += ['--playlist-items', '1']
+    if batch is not None:
+        # A dead link in a saved playlist must not stop the rest; the job reports how many could not be saved.
+        return [tools['yt-dlp'], *args, '--ignore-errors', '--batch-file', str(batch)]
     if info_json and Path(info_json).is_file():
         return [tools['yt-dlp'], *args, '--load-info-json', str(info_json)]
     return [tools['yt-dlp'], *args, '--', url]

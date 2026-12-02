@@ -47,6 +47,7 @@ ApplicationWindow {
     function chooseOutputFolder() { folderDialog.open() }
     function chooseToolFolder() { toolsDialog.open() }
     function chooseFiles() { fileDialog.open() }
+    function choosePlaylists() { playlistDialog.open() }
     function confirmClearHistory() { clearSheet.open() }
     function showLogs(id) { logId = id; logSheet.open() }
     function runAgain(r) {
@@ -70,6 +71,11 @@ ApplicationWindow {
         id: fileDialog; title: "Choose media files to convert"; fileMode: FileDialog.OpenFiles
         nameFilters: ["Media (*.mp4 *.mkv *.webm *.mov *.avi *.mp3 *.m4a *.wav *.flac *.opus *.ogg *.aac *.wmv *.m4v *.ts *.flv)", "All files (*)"]
         onAccepted: { win.goTo(1); win.pageItem(1).choose(selectedFiles) }
+    }
+    FileDialog {
+        id: playlistDialog; title: "Choose a NewPipe backup or playlist exports"; fileMode: FileDialog.OpenFiles
+        nameFilters: ["Playlists (*.zip *.db *.csv *.m3u *.m3u8)", "All files (*)"]
+        onAccepted: { win.goTo(0); win.pageItem(0).loadLists(selectedFiles.map(String)) }
     }
     Sheet { id: closeSheet; title: "Work is still on the line"; message: "Cancel or finish the queued jobs, and let engine setup complete, before closing Minload."; cancelText: "Keep working" }
     Sheet { id: clearSheet; title: "Clear all history?"; message: "This removes the list of arrivals. Saved media files stay where they are."; confirmText: "Clear history"; danger: true; onConfirmed: backend.clearHistory() }

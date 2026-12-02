@@ -20,6 +20,7 @@ The app is not code-signed, so Windows SmartScreen may show a warning on first r
 ## Features
 
 - Download video or audio from one or more links, playlists and channels
+- Download playlists kept outside a site, each into its own folder: a NewPipe backup (`.zip` or `newpipe.db`), a Google Takeout or LastWave export (`.csv`, `.m3u`), or a NewPipe share link. Running it again only fetches the new songs
 - Preview a link before downloading (title, thumbnail, duration, available quality, size)
 - Optional adjustments for a download: a part of the video, playlist items, subtitles, file name style, speed limit
 - Write the title, artist, date and cover into downloaded files, and save the cover as a JPG beside them

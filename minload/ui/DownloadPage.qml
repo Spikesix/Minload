@@ -16,6 +16,11 @@ Item {
     property string fmt: audio ? audioFormats[0].id : videoFormats[0].id
     property string quality: "Best"
     property var info: ({ count: 0, unique: 0, invalid: [] })
+    // Playlists read from a NewPipe backup, a Takeout or LastWave export, or a share link: [{name, count, search, picked}]
+    property var lists: []
+    property string listSource: ""
+    readonly property bool fromFile: lists.length > 0
+    readonly property var pickedLists: lists.map(function(l, i) { return { index: i, name: l.name, picked: l.picked } }).filter(function(l) { return l.picked })
     property int waited: 0
     Timer { interval: 1000; repeat: true; running: page.inspecting; onTriggered: page.waited++ }
     onInspectingChanged: waited = 0
@@ -36,12 +41,13 @@ Item {
     readonly property bool coverFits: ["wav", "webm"].indexOf(fmt) < 0
     readonly property var audioQualities: fixedAudioQuality ? ["Best"] : ["Best", "320", "256", "192", "128"]
 
-    readonly property bool hasLinks: info.count > 0 && info.invalid.length === 0
+    readonly property bool hasLinks: fromFile || info.count > 0 && info.invalid.length === 0
     readonly property bool previewed: !!backend.preview.title
     readonly property bool inspecting: backend.inspectingRemote
     readonly property bool failed: !!backend.remoteError && !skip
-    readonly property bool ready: (previewed || skip) && !inspecting
-    readonly property var batchIds: queuedText.length > 0 && queuedText === links.text ? (backend.batches["Download"] || []) : []
+    readonly property bool ready: fromFile ? pickedLists.length > 0 : (previewed || skip) && !inspecting
+    readonly property string sourceKey: fromFile ? "lists:" + listSource : links.text
+    readonly property var batchIds: queuedText.length > 0 && queuedText === sourceKey ? (backend.batches["Download"] || []) : []
     readonly property var batchJobs: backend.jobs.filter(function(j) { return batchIds.indexOf(j.id) >= 0 })
     readonly property var finals: ["Completed", "Failed", "Cancelled"]
     readonly property bool batchActive: batchJobs.some(function(j) { return finals.indexOf(j.status) < 0 })
@@ -61,7 +67,7 @@ Item {
 
     readonly property var stops: [
         hasLinks ? "passed" : "current",
-        !hasLinks ? "ahead" : failed ? "failed" : previewed ? "passed" : skip ? "warn" : "current",
+        !hasLinks ? "ahead" : fromFile ? (ready ? "passed" : "current") : failed ? "failed" : previewed ? "passed" : skip ? "warn" : "current",
         adjust.stop,
         !hasLinks || !ready ? "ahead" : batchIds.length ? "passed" : "current",
         !batchIds.length ? "ahead" : batchActive ? "working" : "passed",
@@ -69,18 +75,31 @@ Item {
     ]
     function folderName(p) { var parts = String(p).split(/[\\/]/).filter(function(x) { return x.length }); return parts.length ? parts[parts.length - 1] : p }
     function fileName(p) { return folderName(p) }
-    function reset() { links.text = ""; queuedText = ""; skip = false; adjust.reset(); backend.clearRemote(); links.forceActiveFocus() }
-    function preview() { if (hasLinks && !inspecting) { skip = false; backend.inspectRemote(links.text, playlist.checked) } }
+    function reset() { lists = []; listSource = ""; links.text = ""; queuedText = ""; skip = false; adjust.reset(); backend.clearRemote(); links.forceActiveFocus() }
+    function preview() { if (/^https?:\/\/(www\.|m\.)?youtube\.com\/watch_videos\?/.test(links.text.trim())) loadLists([links.text.trim()]); else if (hasLinks && !inspecting) { skip = false; backend.inspectRemote(links.text, playlist.checked) } }
     function scrollTo(item) {
         if (!item) return
         glide.stop(); glide.to = Math.max(0, Math.min(item.y - 12, flick.contentHeight - flick.height)); glide.start()
     }
+    function loadLists(sources) {
+        var found = backend.loadPlaylists(sources)
+        if (!found.length) return
+        // One playlist is surely the one wanted; from a whole backup, the user ticks what to keep.
+        if (!audio) { audio = true; fmt = audioFormats[0].id; quality = "Best" }   // saved playlists are music, almost always
+        lists = found.map(function(l) { return Object.assign({ picked: found.length === 1 }, l) })
+        listSource = sources.join("\n"); queuedText = ""; skip = false; backend.clearRemote(); scrollTo(inspectPanel)
+    }
+    function setList(i, key, value) { var next = lists.slice(); next[i] = Object.assign({}, next[i]); next[i][key] = value; lists = next }
     function start() {
         if (!adjust.valid) { adjust.expanded = true; scrollTo(adjust); return }
         var options = Object.assign({}, adjust.value)
         if (extras.metadata) options.metadata = true
         if (extras.cover && coverFits) options.cover = true
         if (extras.coverFile) options.coverFile = true
+        if (fromFile) {
+            if (backend.downloadPlaylists(pickedLists, backend.folder, audio ? "Audio" : "Video", fmt, quality, dedupe.checked, options)) { queuedText = sourceKey; shell.revealActivity() }
+            return
+        }
         if (backend.download(links.text, backend.folder, audio ? "Audio" : "Video", fmt, quality, playlist.checked, dedupe.checked, options)) {
             queuedText = links.text; shell.revealActivity()
         }
@@ -104,8 +123,8 @@ Item {
                 labels: ["Source", "Inspect", "Adjust", "Output", "Queue", "Saved"]
                 states: page.stops
                 details: [
-                    page.info.count === 0 ? "Paste a link" : page.info.invalid.length ? "Line " + page.info.invalid[0] + " is not a link" : page.info.unique + (page.info.unique === 1 ? " link" : " links"),
-                    page.inspecting ? (backend.inspectStage || "Reading the source") + "…" : page.failed ? "Could not read it" : page.previewed ? (backend.preview.duration || "") : page.skip ? "Skipped" : page.hasLinks ? "Ready to preview" : "",
+                    page.fromFile ? page.lists.length + (page.lists.length === 1 ? " playlist" : " playlists") : page.info.count === 0 ? "Paste a link" : page.info.invalid.length ? "Line " + page.info.invalid[0] + " is not a link" : page.info.unique + (page.info.unique === 1 ? " link" : " links"),
+                    page.fromFile ? page.pickedLists.length + " ticked" : page.inspecting ? (backend.inspectStage || "Reading the source") + "…" : page.failed ? "Could not read it" : page.previewed ? (backend.preview.duration || "") : page.skip ? "Skipped" : page.hasLinks ? "Ready to preview" : "",
                     page.ready && page.hasLinks ? adjust.routeText : "",
                     page.ready && page.hasLinks ? (page.audio ? "Audio" : "Video") + " · " + page.fmt.toUpperCase() + (page.quality !== "Best" ? " · " + page.quality : "") : "",
                     page.batchActive ? Math.round(page.batchProgress) + "% · " + page.batchJobs.length + (page.batchJobs.length === 1 ? " job" : " jobs") : page.batchIds.length ? (page.batchSaved === page.batchJobs.length ? "Done" : page.batchCancelled > 0 && page.batchSaved + page.batchCancelled === page.batchJobs.length ? "Stopped" : (page.batchJobs.length - page.batchSaved - page.batchCancelled) + " failed") : "",
@@ -156,9 +175,28 @@ Item {
                     id: sourcePanel
                     Layout.fillWidth: true
                     title: "Source"; stop: page.stops[0]; open: true
-                    summary: page.info.count > 1 ? "Every link is queued; the first one is previewed." : "One link per line. Playlists and channels work too."
+                    summary: page.fromFile ? "Each ticked playlist goes to its own folder." : page.info.count > 1 ? "Every link is queued; the first one is previewed." : "One link per line. Playlists and channels work too, or drop a NewPipe backup or playlist export."
+                    RowLayout {
+                        visible: page.fromFile
+                        Layout.fillWidth: true; spacing: 12
+                        Icon { name: "playlist"; size: 20; color: Theme.petrolHi }
+                        Text {
+                            Layout.fillWidth: true; elide: Text.ElideMiddle
+                            text: page.listSource.indexOf("\n") >= 0 ? page.listSource.split("\n").length + " sources" : page.fileName(decodeURIComponent(page.listSource))
+                            color: Theme.ink; font.family: Theme.sans; font.pixelSize: Theme.tBody; font.weight: Font.DemiBold
+                        }
+                        Btn { text: "Clear"; iconName: "x"; compact: true; kind: "ghost"; onClicked: page.reset() }
+                    }
                     Rectangle {
+                        visible: !page.fromFile
                         Layout.fillWidth: true; Layout.preferredHeight: 118
+                        DropArea {
+                            anchors.fill: parent; keys: ["text/uri-list"]
+                            onDropped: function(e) {
+                                var local = (e.urls || []).filter(function(u) { return String(u).indexOf("file:") === 0 })
+                                if (local.length) { page.loadLists(local.map(String)); e.acceptProposedAction() }
+                            }
+                        }
                         radius: Theme.radius; color: Theme.inset
                         border.width: links.activeFocus ? 2 : 1
                         border.color: page.info.invalid.length ? Theme.scarletLine : links.activeFocus ? Theme.petrol : Theme.line
@@ -201,10 +239,13 @@ Item {
                         text: "Line " + page.info.invalid.join(", ") + (page.info.invalid.length === 1 ? " is" : " are") + " not an http(s) link. Fix or remove it to continue."
                     }
                     RowLayout {
+                        visible: !page.fromFile
                         Layout.fillWidth: true; spacing: 10
                         Toggle { id: playlist; text: "Include the whole playlist"; note: "When a link sits inside a playlist, queue every item."; Layout.fillWidth: true; onToggled: { page.skip = false; backend.clearRemote() } }
-                        Btn { text: "Skip preview"; kind: "ghost"; visible: page.hasLinks && !page.ready && !page.inspecting && !page.failed; enabled: backend.readyDownload; onClicked: { page.skip = true; page.scrollTo(outputPanel) } }
+                        Btn { text: "Skip preview"; kind: "ghost"; visible: page.hasLinks && !page.fromFile && !page.ready && !page.inspecting && !page.failed; enabled: backend.readyDownload; onClicked: { page.skip = true; page.scrollTo(outputPanel) } }
+                        Btn { text: "Playlist file…"; iconName: "playlist"; kind: "ghost"; visible: !page.fromFile && !page.hasLinks; onClicked: page.shell.choosePlaylists() }
                         Btn {
+                            visible: !page.fromFile
                             text: page.inspecting ? "Reading…" : page.previewed ? "Preview again" : "Preview"
                             busy: page.inspecting
                             iconName: "preview"; kind: page.previewed || page.skip || page.failed ? "secondary" : "primary"
@@ -218,9 +259,9 @@ Item {
                     id: inspectPanel
                     Layout.fillWidth: true
                     title: "Inspect"; stop: page.stops[1]
-                    open: page.hasLinks && (page.inspecting || page.previewed || page.failed || page.skip)
+                    open: page.fromFile || page.hasLinks && (page.inspecting || page.previewed || page.failed || page.skip)
                     hint: page.hasLinks ? "Preview the first link to check title, length and quality." : "Unlocks when a link is in place."
-                    summary: page.inspecting ? "yt-dlp is reading the link." : page.previewed ? (page.info.unique > 1 ? "First of " + page.info.unique + " links." : backend.preview.site ? "From " + backend.preview.site : "") : ""
+                    summary: page.fromFile ? "Tick the playlists to download. The name is the folder, and the album of songs that have none." : page.inspecting ? "yt-dlp is reading the link." : page.previewed ? (page.info.unique > 1 ? "First of " + page.info.unique + " links." : backend.preview.site ? "From " + backend.preview.site : "") : ""
 
                     // live status while the engine works: what it is doing, for how long, and a way out if it drags
                     RowLayout {
@@ -270,6 +311,34 @@ Item {
                         Icon { name: "info"; color: Theme.amber; size: 18 }
                         Txt { Layout.fillWidth: true; tone: 2; text: "Preview skipped. yt-dlp resolves the link when the download starts, so quality choices are not checked against the source." }
                         Btn { text: "Preview instead"; compact: true; onClicked: page.preview() }
+                    }
+                    // playlists from a file or share link: tick, and rename (the name is the folder, so keep it to update later)
+                    ColumnLayout {
+                        visible: page.fromFile
+                        Layout.fillWidth: true; spacing: 6
+                        Check {
+                            visible: page.lists.length > 1
+                            text: "All playlists"
+                            checked: page.pickedLists.length === page.lists.length
+                            onClicked: { var all = checked; page.lists = page.lists.map(function(l) { return Object.assign({}, l, { picked: all }) }) }
+                        }
+                        Repeater {
+                            model: page.lists
+                            delegate: RowLayout {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true; spacing: 12
+                                Check { checked: modelData.picked; onClicked: page.setList(index, "picked", checked); Accessible.name: "Download " + modelData.name }
+                                Field { text: modelData.name; Layout.fillWidth: true; Accessible.name: "Folder and album name"; onEditingFinished: if (text.trim().length) page.setList(index, "name", text.trim()) }
+                                Tag { visible: modelData.search; iconName: "preview"; text: "Looked up on YouTube Music" }
+                                Text { text: modelData.count + (modelData.count === 1 ? " song" : " songs"); color: Theme.ink3; font.family: Theme.sans; font.pixelSize: Theme.tMeta; font.features: { "tnum": 1 } }
+                            }
+                        }
+                        Txt {
+                            visible: page.lists.some(function(l) { return l.search })
+                            Layout.fillWidth: true; tone: 3; font.pixelSize: Theme.tSmall
+                            text: "This export only names the songs, so each one is searched on YouTube Music (about a second each); the match can be wrong."
+                        }
                     }
                     // the preview itself
                     RowLayout {
@@ -424,13 +493,13 @@ Item {
                         Txt {
                             Layout.fillWidth: true; tone: 2; font.pixelSize: Theme.tSmall
                             text: (page.audio ? "Audio as " : "Video as ") + page.fmt.toUpperCase() + (page.quality === "Best" ? ", best available" : page.audio ? ", " + page.quality + " kbps" : ", up to " + page.quality)
-                                + " → " + page.folderName(backend.folder) + (page.info.unique > 1 ? "  ·  " + page.info.unique + " links" : "")
+                                + " → " + page.folderName(backend.folder) + (page.fromFile ? "  ·  " + page.pickedLists.length + (page.pickedLists.length === 1 ? " playlist" : " playlists") : page.info.unique > 1 ? "  ·  " + page.info.unique + " links" : "")
                         }
                         Btn {
                             objectName: "downloadAction"
                             kind: page.batchIds.length ? "secondary" : "primary"; iconName: page.batchIds.length ? "retry" : "download"
                             implicitHeight: 44
-                            text: page.batchIds.length ? "Queue again" : (page.info.unique > 1 ? "Download " + page.info.unique + " " : "Download ") + (page.audio ? (page.info.unique > 1 ? "audio files" : "audio") : page.info.unique > 1 ? "videos" : "video")
+                            text: page.batchIds.length ? "Queue again" : page.fromFile ? "Download " + page.pickedLists.length + (page.pickedLists.length === 1 ? " playlist" : " playlists") : (page.info.unique > 1 ? "Download " + page.info.unique + " " : "Download ") + (page.audio ? (page.info.unique > 1 ? "audio files" : "audio") : page.info.unique > 1 ? "videos" : "video")
                             enabled: page.hasLinks && page.ready && backend.readyDownload && !backend.installing && adjust.valid
                             onClicked: page.start()
                         }
