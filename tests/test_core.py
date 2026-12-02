@@ -18,6 +18,15 @@ class Core(unittest.TestCase):
         tools={'yt-dlp':'yt-dlp','ffmpeg':'ffmpeg'}
         a=d.command(tools,'https://example.org',self.root,'Audio','mp3','192'); b=d.command(tools,'https://example.org',self.root,'Video','mp4','Best')
         self.assertNotEqual(a[a.index('--download-archive')+1],b[b.index('--download-archive')+1]); self.assertIn('192K',a)
+    def test_music_tags(self):
+        tools={'yt-dlp':'yt-dlp','ffmpeg':'ffmpeg'}; url='https://example.org/a'
+        aq=lambda cmd: cmd[cmd.index('--audio-quality')+1]
+        self.assertEqual(aq(d.command(tools,url,self.root,'Audio','m4a','Best')),'192K')
+        self.assertEqual(aq(d.command(tools,url,self.root,'Audio','mp3','Best')),'0')
+        self.assertEqual(aq(d.command(tools,url,self.root,'Audio','m4a','256')),'256K')
+        album=lambda *a: '--parse-metadata' in d.command(tools,url,self.root,*a,adjust={'metadata':True})
+        self.assertTrue(album('Audio','mp3','Best',True))
+        self.assertFalse(album('Audio','mp3','Best',False)); self.assertFalse(album('Video','mp4','Best',True))
     def test_progress(self):
         self.assertEqual(d.parse_line('MINLOAD_PROGRESS {"downloaded_bytes":25,"total_bytes":100}')['progress'],25)
         self.assertEqual(d.parse_line('MINLOAD_PROGRESS {}')['progress'],-1)

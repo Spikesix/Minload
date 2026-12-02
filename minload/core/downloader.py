@@ -103,7 +103,9 @@ def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True,
         if fmt == 'webm':
             args += ['-f', 'bestaudio[ext=webm]', '--remux-video', 'webm']
         else:
-            args += ['-x', '--audio-format', fmt, '--audio-quality', '0' if quality == 'Best' else quality + 'K']
+            # Best AAC is FFmpeg's -q:a 4: 250-430 kb/s from a ~140 kb/s YouTube Opus stream, twice the size for no audible gain.
+            best = '192K' if fmt == 'm4a' else '0'
+            args += ['-x', '--audio-format', fmt, '--audio-quality', best if quality == 'Best' else quality + 'K']
     else:
         cap = '' if quality == 'Best' else '[height<=' + quality[:-1] + ']'
         # Prefer streams that already fit the container, so the result is merged or remuxed, never re-encoded.
@@ -119,6 +121,10 @@ def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True,
         # WAV and FLAC have no chapters, and a part would carry the whole video's chapters at the wrong times.
         # yt-dlp adds chapters along with the metadata unless told not to, so the choice is always explicit.
         args += ['--embed-metadata', '--embed-chapters' if fmt not in ('wav', 'flac') and not clip else '--no-embed-chapters']
+        if kind == 'Audio' and playlist:
+            # Music players group by album: a track without one is filed under the playlist it came from.
+            # The regex needs a value, so an item outside any playlist keeps no album rather than an empty one.
+            args += ['--parse-metadata', '%(album,series,playlist_title|)s:(?P<meta_album>.+)']
     if a['cover'] and fmt in COVER_FORMATS: args += ['--embed-thumbnail']
     if a['coverFile']:
         # One JPG beside each file, named like it. JPG because many players and file managers do not read WebP;

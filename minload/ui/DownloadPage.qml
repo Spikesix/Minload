@@ -23,7 +23,7 @@ Item {
     readonly property var videoFormats: [
         { id: "mp4", note: "plays anywhere" }, { id: "mkv", note: "keeps all tracks" }, { id: "webm", note: "open format" } ]
     readonly property var audioFormats: [
-        { id: "mp3", note: "universal" }, { id: "m4a", note: "AAC, compact" }, { id: "opus", note: "efficient" },
+        { id: "mp3", note: "universal" }, { id: "m4a", note: "AAC, compact" }, { id: "opus", note: "YouTube's own, not re-encoded" },
         { id: "flac", note: "lossless" }, { id: "wav", note: "uncompressed" }, { id: "webm", note: "original stream" } ]
     readonly property var heightNotes: ({ "2160p": "4K", "1440p": "QHD", "1080p": "Full HD", "720p": "HD", "480p": "SD", "360p": "low" })
     readonly property var videoQualities: {
@@ -379,7 +379,7 @@ Item {
                                 delegate: Chip {
                                     required property string modelData
                                     text: modelData === "Best" ? "Best" : page.audio ? modelData : modelData
-                                    note: modelData === "Best" ? (page.audio && page.fixedAudioQuality ? "as encoded" : "source max") : page.audio ? "kbps" : (page.heightNotes[modelData] || "")
+                                    note: modelData === "Best" ? (page.audio && page.fixedAudioQuality ? "as encoded" : page.audio && page.fmt === "m4a" ? "192 kbps" : "source max") : page.audio ? "kbps" : (page.heightNotes[modelData] || "")
                                     selected: page.quality === modelData
                                     onClicked: page.quality = modelData
                                 }
