@@ -18,7 +18,8 @@ Item {
     property var info: ({ count: 0, unique: 0, invalid: [] })
     // Playlists read from a NewPipe backup, a Takeout or LastWave export, or a share link: [{name, count, search, picked}]
     property var lists: []
-    property string listSource: ""
+    property var listSources: []
+    readonly property string listSource: listSources.join("\n")
     readonly property bool fromFile: lists.length > 0
     readonly property var pickedLists: lists.map(function(l, i) { return { index: i, name: l.name, picked: l.picked } }).filter(function(l) { return l.picked })
     property int waited: 0
@@ -47,7 +48,9 @@ Item {
     readonly property bool failed: !!backend.remoteError && !skip
     readonly property bool ready: fromFile ? pickedLists.length > 0 : (previewed || skip) && !inspecting
     readonly property string sourceKey: fromFile ? "lists:" + listSource : links.text
-    readonly property var batchIds: queuedText.length > 0 && queuedText === sourceKey ? (backend.batches["Download"] || []) : []
+    // Everything queued from this page that is still followed: a new source can be queued while earlier ones run.
+    property var batchIds: []
+    readonly property bool queuedThis: queuedText.length > 0 && queuedText === sourceKey
     readonly property var batchJobs: backend.jobs.filter(function(j) { return batchIds.indexOf(j.id) >= 0 })
     readonly property var finals: ["Completed", "Failed", "Cancelled"]
     readonly property bool batchActive: batchJobs.some(function(j) { return finals.indexOf(j.status) < 0 })
@@ -69,28 +72,41 @@ Item {
         hasLinks ? "passed" : "current",
         !hasLinks ? "ahead" : fromFile ? (ready ? "passed" : "current") : failed ? "failed" : previewed ? "passed" : skip ? "warn" : "current",
         adjust.stop,
-        !hasLinks || !ready ? "ahead" : batchIds.length ? "passed" : "current",
+        !hasLinks || !ready ? "ahead" : queuedThis ? "passed" : "current",
         !batchIds.length ? "ahead" : batchActive ? "working" : "passed",
         !batchDone ? "ahead" : batchSaved === 0 ? (batchCancelled === batchJobs.length ? "warn" : "failed") : "current"
     ]
     function folderName(p) { var parts = String(p).split(/[\\/]/).filter(function(x) { return x.length }); return parts.length ? parts[parts.length - 1] : p }
     function fileName(p) { return folderName(p) }
-    function reset() { lists = []; listSource = ""; links.text = ""; queuedText = ""; skip = false; adjust.reset(); backend.clearRemote(); links.forceActiveFocus() }
+    function reset() { lists = []; listSources = []; if (!batchActive) batchIds = []; links.text = ""; queuedText = ""; skip = false; adjust.reset(); backend.clearRemote(); links.forceActiveFocus() }
     function preview() { if (/^https?:\/\/(www\.|m\.)?youtube\.com\/watch_videos\?/.test(links.text.trim())) loadLists([links.text.trim()]); else if (hasLinks && !inspecting) { skip = false; backend.inspectRemote(links.text, playlist.checked) } }
     function scrollTo(item) {
         if (!item) return
         glide.stop(); glide.to = Math.max(0, Math.min(item.y - 12, flick.contentHeight - flick.height)); glide.start()
     }
+    // Sources add up until Clear: the whole list is read again, so each row keeps pointing at the right playlist.
     function loadLists(sources) {
-        var found = backend.loadPlaylists(sources)
+        var all = listSources.concat(sources.filter(function(x) { return listSources.indexOf(x) < 0 }))
+        var found = backend.loadPlaylists(all)
         if (!found.length) return
         // One playlist is surely the one wanted; from a whole backup, the user ticks what to keep.
         if (!audio) { audio = true; fmt = audioFormats[0].id; quality = "Best" }   // saved playlists are music, almost always
-        lists = found.map(function(l) { return Object.assign({ picked: found.length === 1 }, l) })
-        listSource = sources.join("\n"); queuedText = ""; skip = false; backend.clearRemote(); scrollTo(inspectPanel)
+        // Already listed playlists keep their tick; new ones are ticked when they are the only one, or when an earlier
+        // download of them is missing songs (an update). Playlists never downloaded wait for a tick.
+        var before = {}
+        lists.forEach(function(l) { before[l.name] = l.picked })
+        lists = found.map(function(l, i) {
+            var st = backend.playlistStatus(i, l.name, backend.folder, audio ? "Audio" : "Video", fmt, quality)
+            var picked = l.name in before ? before[l.name] : found.length === 1 || st.saved > 0 && (st.new > 0 || st.removed > 0)
+            return Object.assign({ picked: picked }, l)
+        })
+        listSources = all; queuedText = ""; skip = false; backend.clearRemote(); scrollTo(inspectPanel)
     }
     function queuePlaylists(options, prune) {
-        if (backend.downloadPlaylists(pickedLists, backend.folder, audio ? "Audio" : "Video", fmt, quality, dedupe.checked, options, prune)) { queuedText = sourceKey; shell.revealActivity() }
+        if (backend.downloadPlaylists(pickedLists, backend.folder, audio ? "Audio" : "Video", fmt, quality, dedupe.checked, options, prune)) {
+            // The source is cleared at once, so the next backup or export can be dropped while these download.
+            batchIds = backend.batches["Download"] || []; lists = []; listSources = []; queuedText = ""; shell.revealActivity()
+        }
     }
     function setList(i, key, value) { var next = lists.slice(); next[i] = Object.assign({}, next[i]); next[i][key] = value; lists = next }
     function start() {
@@ -107,7 +123,7 @@ Item {
             return
         }
         if (backend.download(links.text, backend.folder, audio ? "Audio" : "Video", fmt, quality, playlist.checked, dedupe.checked, options)) {
-            queuedText = links.text; shell.revealActivity()
+            queuedText = links.text; batchIds = backend.batches["Download"] || []; shell.revealActivity()
         }
     }
     function focusLinks() { links.forceActiveFocus() }
@@ -201,12 +217,21 @@ Item {
                     RowLayout {
                         visible: page.fromFile
                         Layout.fillWidth: true; spacing: 12
+                        DropArea {
+                            parent: sourcePanel;   // the whole panel takes a drop, not just this row
+                            anchors.fill: parent; keys: ["text/uri-list"]; enabled: page.fromFile
+                            onDropped: function(e) {
+                                var local = (e.urls || []).filter(function(u) { return String(u).indexOf("file:") === 0 })
+                                if (local.length) { page.loadLists(local.map(String)); e.acceptProposedAction() }
+                            }
+                        }
                         Icon { name: "playlist"; size: 20; color: Theme.petrolHi }
                         Text {
                             Layout.fillWidth: true; elide: Text.ElideMiddle
                             text: page.listSource.indexOf("\n") >= 0 ? page.listSource.split("\n").length + " sources" : page.fileName(decodeURIComponent(page.listSource))
                             color: Theme.ink; font.family: Theme.sans; font.pixelSize: Theme.tBody; font.weight: Font.DemiBold
                         }
+                        Btn { text: "Add…"; iconName: "playlist"; compact: true; kind: "ghost"; onClicked: page.shell.choosePlaylists() }
                         Btn { text: "Clear"; iconName: "x"; compact: true; kind: "ghost"; onClicked: page.reset() }
                     }
                     Rectangle {
@@ -238,7 +263,7 @@ Item {
                                 leftPadding: 12; topPadding: 12; rightPadding: 8
                                 background: null
                                 Accessible.name: "Media links, one per line"
-                                onTextChanged: { page.info = backend.validateLinks(text); page.skip = false; adjust.reset(); backend.clearRemote() }
+                                onTextChanged: { if (!page.batchActive) page.batchIds = []; page.info = backend.validateLinks(text); page.skip = false; adjust.reset(); backend.clearRemote() }
                                 Keys.onPressed: function(e) {
                                     if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && (e.modifiers & Qt.ControlModifier)) {
                                         e.accepted = true
@@ -353,6 +378,15 @@ Item {
                                 Check { checked: modelData.picked; onClicked: page.setList(index, "picked", checked); Accessible.name: "Download " + modelData.name }
                                 Field { text: modelData.name; Layout.fillWidth: true; Accessible.name: "Folder and album name"; onEditingFinished: if (text.trim().length) page.setList(index, "name", text.trim()) }
                                 Tag { visible: modelData.search; iconName: "preview"; text: "Looked up on YouTube Music" }
+                                Text {
+                                    // what is already here, in the format chosen in Output
+                                    readonly property var st: { backend.activeCount; return backend.playlistStatus(index, modelData.name, backend.folder, page.audio ? "Audio" : "Video", page.fmt, page.quality) }
+                                    text: !st.compared ? "Not compared (searched songs)" : st.saved === 0 ? "Not downloaded yet"
+                                        : st.new === 0 && st.removed === 0 ? "Up to date" : [st.new ? st.new + " new" : "", st.removed ? st.removed + " removed" : ""].filter(function(x) { return x }).join(" · ")
+                                    color: !st.compared || st.saved === 0 ? Theme.ink3 : st.new === 0 && st.removed === 0 ? Theme.petrolHi : Theme.amber
+                                    Layout.preferredWidth: 150; horizontalAlignment: Text.AlignRight; elide: Text.ElideRight
+                                    font.family: Theme.sans; font.pixelSize: Theme.tMeta
+                                }
                                 Text { text: modelData.count + (modelData.count === 1 ? " song" : " songs"); color: Theme.ink3; font.family: Theme.sans; font.pixelSize: Theme.tMeta; font.features: { "tnum": 1 } }
                             }
                         }
@@ -519,9 +553,9 @@ Item {
                         }
                         Btn {
                             objectName: "downloadAction"
-                            kind: page.batchIds.length ? "secondary" : "primary"; iconName: page.batchIds.length ? "retry" : "download"
+                            kind: page.queuedThis ? "secondary" : "primary"; iconName: page.queuedThis ? "retry" : "download"
                             implicitHeight: 44
-                            text: page.batchIds.length ? "Queue again" : page.fromFile ? "Download " + page.pickedLists.length + (page.pickedLists.length === 1 ? " playlist" : " playlists") : (page.info.unique > 1 ? "Download " + page.info.unique + " " : "Download ") + (page.audio ? (page.info.unique > 1 ? "audio files" : "audio") : page.info.unique > 1 ? "videos" : "video")
+                            text: page.queuedThis ? "Queue again" : page.fromFile ? (page.batchActive ? "Queue " : "Download ") + page.pickedLists.length + (page.pickedLists.length === 1 ? " playlist" : " playlists") : (page.info.unique > 1 ? "Download " + page.info.unique + " " : "Download ") + (page.audio ? (page.info.unique > 1 ? "audio files" : "audio") : page.info.unique > 1 ? "videos" : "video")
                             enabled: page.hasLinks && page.ready && backend.readyDownload && !backend.installing && adjust.valid
                             onClicked: page.start()
                         }

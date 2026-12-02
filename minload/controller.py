@@ -342,7 +342,7 @@ class Controller(QObject):
                 payload=dict(url=url,folder=folder,kind=kind,fmt=fmt,quality=quality,playlist=playlist,dedupe=dedupe,adjust=adjust)
                 if fresh and self._preview.get('url')==url: payload['info_json']=info
                 ids.append(self.manager.add('Download',self._preview.get('title',url) if self._preview.get('url')==url else url,payload,profile)['id'])
-            self._batches['Download']=ids
+            self._queued(ids)
             self.publish(); self.message(f'{len(entries)} download{"s" if len(entries)>1 else ""} added to the queue.','success'); return True
         except Exception as e: self.message(str(e),'error'); return False
     @Slot('QVariantList',str,str,'QVariantMap',result=bool)
@@ -367,7 +367,7 @@ class Controller(QObject):
         """Playlists from dropped or chosen files and folders, or a pasted share link. Read on the spot: these are small files."""
         paths=[s if sources_mod.share_link(s) else QUrl(s).toLocalFile() or s for s in map(str,sources)]
         try: self._lists=sources_mod.load(paths)
-        except ValueError as e: self._lists=[]; self.message(str(e),'error')
+        except ValueError as e: self.message(str(e),'error'); return []   # the rows already listed stay valid
         return [{'name':p['name'],'count':len(p['urls']),'search':p['search']} for p in self._lists]
     def _chosen(self,picks,folder):
         """[(playlist, name, its folder)] for the ticked rows, the name as typed or the playlist's own."""
@@ -376,6 +376,17 @@ class Controller(QObject):
             playlist=self._lists[int(p['index'])]; name=str(p.get('name') or '').strip() or playlist['name']
             out.append((playlist,name,Path(folder)/sources_mod.folder_name(name)))
         return out
+    @Slot(int,str,str,str,str,str,result='QVariantMap')
+    def playlistStatus(self,index,name,folder,kind,fmt,quality):
+        """What is already saved of one listed playlist, in the folder it would go to and the format chosen."""
+        try:
+            playlist=self._lists[index]; target=Path(folder)/sources_mod.folder_name(name.strip() or playlist['name'])
+            return sources_mod.status(target,playlist,downloader.archive_name(kind,fmt,quality))
+        except (IndexError,OSError,ValueError): return {'compared':False,'saved':0,'new':0,'removed':0}
+    def _queued(self,ids):
+        """Jobs added while others still wait join them, so the page keeps following everything it queued."""
+        previous=[j['id'] for j in self.manager.jobs if j['id'] in self._batches['Download'] and j['status'] not in FINAL]
+        self._batches['Download']=(self._batches['Download'] if previous else [])+ids
     @Slot('QVariantList',str,result='QVariantList')
     def staleSongs(self,picks,folder):
         """Per ticked playlist already downloaded here, the songs no longer in it, for the user to confirm."""
@@ -406,7 +417,7 @@ class Controller(QObject):
                 downloader.command(self.tools,**{k:v for k,v in payload.items() if k!='count'})
                 jobs.append((name,payload))
             profile=f'{fmt.upper()} · {quality if quality!="Best" else "best quality"}'+adjust_label(adjust)
-            self._batches['Download']=[self.manager.add('Download',n,pl,profile)['id'] for n,pl in jobs]
+            self._queued([self.manager.add('Download',n,pl,profile)['id'] for n,pl in jobs])
             gone=f' {removed} song{"s" if removed>1 else ""} moved to the Trash.' if removed else ''
             self.publish(); self.message(f'{len(jobs)} playlist{"s" if len(jobs)>1 else ""} added to the queue.'+gone,'success'); return True
         except Exception as e: self.message(str(e),'error'); return False

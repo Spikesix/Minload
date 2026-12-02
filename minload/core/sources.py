@@ -136,3 +136,18 @@ def _names(line, ids):
     """Whether an archive line ('youtube <id>') or a list line ('Youtube <id>\t<path>') is about one of `ids`."""
     head = line.split('\t', 1)[0].split()
     return len(head) == 2 and head[0].lower() == 'youtube' and head[1] in ids
+
+
+def status(folder, playlist, archive):
+    """How much of a playlist is already in `folder` in the chosen format (`archive` is that format's archive name):
+    {'compared', 'saved', 'new', 'removed'}. Searched songs have no id to compare; links to other sites are not counted."""
+    if playlist['search']: return {'compared': False, 'saved': 0, 'new': 0, 'removed': 0}
+    have = set()
+    try:
+        for line in (Path(folder) / archive).read_text(encoding='utf-8', errors='replace').splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] == 'youtube': have.add(parts[1])
+    except OSError: pass
+    ids = {i for i in map(video_id, playlist['urls']) if i}
+    saved = len(ids & have)
+    return {'compared': True, 'saved': saved, 'new': len(ids) - saved, 'removed': len(stale(folder, playlist))}

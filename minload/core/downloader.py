@@ -77,6 +77,10 @@ def clean(adjust, kind='Video', playlist=False):
             'subLangs': langs, 'autoSubs': bool(a.get('autoSubs')), 'rate': rate, 'name': name, 'exact': bool(a.get('exact')) and kind == 'Video',
             'metadata': bool(a.get('metadata') or a.get('embed')), 'cover': bool(a.get('cover') or a.get('embed')), 'coverFile': bool(a.get('coverFile'))}
 
+def archive_name(kind, fmt, quality):
+    """The archive of one output profile: what yt-dlp skips as already saved in that format."""
+    return f'.minload-{kind.lower()}-{fmt}-{quality.lower()}.txt'
+
 def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True, info_json=None, adjust=None, batch=None, album=None, search=False):
     """`batch` is a file of links (one playlist from sources.py) read instead of `url`; `album` is that playlist's name;
     `search` means each link is a search whose first result is the song."""
@@ -105,7 +109,7 @@ def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True,
         args += ['--js-runtimes', 'deno:' + tools['deno']]
     if dedupe and not clip:
         # Per folder and output profile so MP3 never blocks a subsequent MP4. A part never marks the whole video as saved.
-        args += ['--download-archive', str(folder / f'.minload-{profile}.txt')]
+        args += ['--download-archive', str(folder / archive_name(kind, fmt, quality))]
     if kind == 'Audio':
         if fmt == 'webm':
             args += ['-f', 'bestaudio[ext=webm]', '--remux-video', 'webm']

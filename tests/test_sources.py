@@ -60,3 +60,11 @@ class Sources(unittest.TestCase):
         self.assertEqual((folder/'.minload-audio-mp3-best.txt').read_text(),'youtube aaaaaaaaaaa\nsoundcloud 123\n')
         self.assertNotIn('bbbbbbbbbbb',(folder/d.MANIFEST).read_text()); self.assertEqual(s.stale(folder,playlist),[])
         self.assertEqual(s.video_id('https://youtu.be/aaaaaaaaaaa'),'aaaaaaaaaaa'); self.assertIsNone(s.video_id('https://example.org/watch?v=aaaaaaaaaaa'))
+    def test_status(self):
+        folder=self.root/'Run'; folder.mkdir()
+        (folder/d.archive_name('Audio','mp3','Best')).write_text('youtube aaaaaaaaaaa\n')
+        p={'name':'Run','urls':['https://www.youtube.com/watch?v=aaaaaaaaaaa','https://www.youtube.com/watch?v=bbbbbbbbbbb','https://soundcloud.com/x'],'search':False}
+        self.assertEqual(s.status(folder,p,d.archive_name('Audio','mp3','Best')),{'compared':True,'saved':1,'new':1,'removed':0})
+        # another format has its own archive: nothing of it is here yet
+        self.assertEqual(s.status(folder,p,d.archive_name('Audio','m4a','Best'))['saved'],0)
+        self.assertFalse(s.status(folder,dict(p,search=True),'x')['compared'])
