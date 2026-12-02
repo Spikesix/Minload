@@ -28,6 +28,10 @@ SUFFIX_ROOM = 50
 ID_ROOM = 32
 MIN_TITLE = 16
 MANIFEST = '.minload-files.txt'   # one line per file saved from a playlist: '<extractor> <id>\t<path>'
+# yt-dlp downloads and converts here, and moves a file into the folder only once it is finished. Converting to
+# another format writes straight into the final name, so a stopped job left a cut file there that the next run
+# took as already downloaded, and archived for good. The task manager empties this folder before and after a job.
+WORK = '.minload-work'
 LONG_FOLDER = "This folder's path is too long for Windows file names. Choose a folder with a shorter path."
 
 def stem_template(style, profile, clip_tag, folder):
@@ -89,13 +93,13 @@ def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True,
     clip = a['start'] is not None or a['end'] is not None
     profile = f'{kind.lower()}-{fmt}-{quality.lower()}'
     clip_tag = f' [part {timecode.tag(a["start"] or 0)}-{timecode.tag(a["end"]) if a["end"] is not None else "end"}]' if clip else ''
-    stem = stem_template(a['name'], profile, clip_tag, folder)
+    stem = stem_template(a['name'], profile, clip_tag, folder / WORK)   # the deeper of the two places a file lives
     args = ['--cache-dir', str(data_root() / 'cache' / 'yt-dlp'), '--ignore-config', '--no-plugin-dirs', '--newline', '--no-color', '--windows-filenames', '--no-overwrites', '--no-mtime',
             '--progress', '--no-simulate', '--progress-template', 'download:MINLOAD_PROGRESS %(progress)j',
             '--progress-template', 'postprocess:MINLOAD_POST %(progress)j',
             '--print', 'before_dl:MINLOAD_TITLE %(title)j',
             '--print', 'after_move:MINLOAD_FILE %(filepath)j', '--no-quiet', '--ffmpeg-location', tools['ffmpeg'],
-            '--paths', str(folder), '-o', stem + '.%(ext)s',
+            '--paths', str(folder), '--paths', 'temp:' + str(folder / WORK), '-o', stem + '.%(ext)s',
             '--yes-playlist' if playlist else '--no-playlist']
     if tools.get('deno'):
         args += ['--js-runtimes', 'deno:' + tools['deno']]

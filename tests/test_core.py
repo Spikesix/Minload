@@ -27,6 +27,10 @@ class Core(unittest.TestCase):
         album=lambda *a: '--parse-metadata' in d.command(tools,url,self.root,*a,adjust={'metadata':True})
         self.assertTrue(album('Audio','mp3','Best',True))
         self.assertFalse(album('Audio','mp3','Best',False)); self.assertFalse(album('Video','mp4','Best',True))
+    def test_work_folder(self):
+        cmd=d.command({'yt-dlp':'yt-dlp','ffmpeg':'ffmpeg'},'https://example.org/a',self.root,'Audio','mp3','Best')
+        # a stopped conversion stays in the work folder instead of passing for a saved file
+        self.assertIn('temp:'+str(self.root.resolve()/d.WORK),cmd)
     def test_progress(self):
         self.assertEqual(d.parse_line('MINLOAD_PROGRESS {"downloaded_bytes":25,"total_bytes":100}')['progress'],25)
         self.assertEqual(d.parse_line('MINLOAD_PROGRESS {}')['progress'],-1)
