@@ -15,14 +15,14 @@ def _ids(path):
     return out
 
 
-def _manifest(folder):
-    """{video id: file} from the list Minload keeps of what it saved there."""
+def _manifest(folder, fmt):
+    """{video id: file} of one format, from the list Minload keeps of what it saved there (the latest line wins)."""
     try: text = (folder / MANIFEST).read_text(encoding='utf-8', errors='replace')
     except OSError: return {}
     found = {}
     for line in text.splitlines():
         head, _, path = line.partition('\t'); parts = head.split()
-        if len(parts) == 2 and parts[0] == 'Youtube' and path: found[parts[1]] = folder / Path(path).name
+        if len(parts) == 2 and parts[0] == 'Youtube' and Path(path).suffix.lower() == '.' + fmt: found[parts[1]] = folder / Path(path).name
     return found
 
 
@@ -33,11 +33,12 @@ def _archives(folder):
 def check(folder):
     """One folder: its archives, the songs whose file is gone, and the files Minload cannot account for."""
     folder = Path(folder); names = [f.name for f in folder.iterdir() if f.is_file() and not f.name.startswith('.')]
-    manifest = _manifest(folder); archives = _archives(folder)
+    archives = _archives(folder)
     kinds = {'.' + fmt for _, _, fmt, _ in archives}
     files = [n for n in names if Path(n).suffix.lower() in kinds]
-    missing, unchecked, known = {}, 0, {f.name for f in manifest.values()}
-    for archive, *_ in archives:
+    missing, unchecked, known = {}, 0, set()
+    for archive, _, fmt, _ in archives:
+        manifest = _manifest(folder, fmt); known |= {f.name for f in manifest.values()}
         for vid in _ids(archive):
             if vid in manifest:
                 if not manifest[vid].is_file(): missing.setdefault(archive.name, []).append(vid)
@@ -62,16 +63,6 @@ def scan(library):
                      'missing': sum(map(len, c['missing'].values())), 'unchecked': c['unchecked'],
                      'foreign': len(c['foreign']), 'leftover': c['leftover']})
     return rows
-
-
-def forget(folder, archive, ids):
-    """Drop songs whose file is gone from one archive and from the list, so the next download fetches them again."""
-    folder = Path(folder); ids = set(ids)
-    for book in (folder / archive, folder / MANIFEST):
-        if not book.is_file(): continue
-        lines = book.read_text(encoding='utf-8', errors='replace').splitlines(keepends=True)
-        kept = [l for l in lines if (l.split('\t')[0].split()[1:2] or [''])[0] not in ids]
-        if len(kept) != len(lines): book.write_text(''.join(kept), encoding='utf-8')
 
 
 def profile(archive):

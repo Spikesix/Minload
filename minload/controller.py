@@ -444,9 +444,9 @@ class Controller(QObject):
                 text=''.join(f'https://www.youtube.com/watch?v={v}\n' for v in missing)
                 batch=cache/(hashlib.sha1(text.encode()).hexdigest()+'.txt'); batch.write_text(text,encoding='utf-8')
                 # shortcut: the album is the folder's name, which may differ from the playlist's (characters Windows refuses).
-                payload=dict(url='',folder=str(folder),kind=kind,fmt=fmt,quality=quality,dedupe=True,adjust=extras,batch=str(batch),album=folder.name if folder!=Path(self.settings.folder) else None,search=False,count=len(missing))
+                # without the archive, the songs are fetched again while staying recorded: a failed repair loses nothing.
+                payload=dict(url='',folder=str(folder),kind=kind,fmt=fmt,quality=quality,dedupe=False,adjust=extras,batch=str(batch),album=folder.name if folder!=Path(self.settings.folder) else None,search=False,count=len(missing))
                 downloader.command(self.tools,**{k:v for k,v in payload.items() if k!='count'})
-                library.forget(folder,archive,missing)
                 ids.append(self.manager.add('Download',(folder.name or 'Download folder')+' · repair',payload,f'{fmt.upper()} · {len(missing)} missing')['id'])
             self._queued(ids); self.publish(); self.message(f'{sum(map(len,found.values()))} missing song(s) queued again.','success')
         except Exception as e: self.message(str(e),'error')
