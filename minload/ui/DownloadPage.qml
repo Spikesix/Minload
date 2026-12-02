@@ -89,6 +89,9 @@ Item {
         lists = found.map(function(l) { return Object.assign({ picked: found.length === 1 }, l) })
         listSource = sources.join("\n"); queuedText = ""; skip = false; backend.clearRemote(); scrollTo(inspectPanel)
     }
+    function queuePlaylists(options, prune) {
+        if (backend.downloadPlaylists(pickedLists, backend.folder, audio ? "Audio" : "Video", fmt, quality, dedupe.checked, options, prune)) { queuedText = sourceKey; shell.revealActivity() }
+    }
     function setList(i, key, value) { var next = lists.slice(); next[i] = Object.assign({}, next[i]); next[i][key] = value; lists = next }
     function start() {
         if (!adjust.valid) { adjust.expanded = true; scrollTo(adjust); return }
@@ -97,7 +100,10 @@ Item {
         if (extras.cover && coverFits) options.cover = true
         if (extras.coverFile) options.coverFile = true
         if (fromFile) {
-            if (backend.downloadPlaylists(pickedLists, backend.folder, audio ? "Audio" : "Video", fmt, quality, dedupe.checked, options)) { queuedText = sourceKey; shell.revealActivity() }
+            // Songs dropped from a playlist since its last download are shown first, to be moved away or kept.
+            var stale = backend.staleSongs(pickedLists, backend.folder)
+            if (stale.length) { pruneSheet.stale = stale; pruneSheet.options = options; pruneSheet.open() }
+            else queuePlaylists(options, false)
             return
         }
         if (backend.download(links.text, backend.folder, audio ? "Audio" : "Video", fmt, quality, playlist.checked, dedupe.checked, options)) {
@@ -106,6 +112,22 @@ Item {
     }
     function focusLinks() { links.forceActiveFocus() }
     function load(source, kindAudio) { links.text = source; audio = kindAudio; skip = false; backend.clearRemote(); links.forceActiveFocus() }
+
+    Sheet {
+        id: pruneSheet
+        property var stale: []
+        property var options: ({})
+        readonly property int total: stale.reduce(function(t, r) { return t + r.songs.length }, 0)
+        title: total + (total === 1 ? " song is" : " songs are") + " no longer in " + (stale.length === 1 ? "this playlist" : "these playlists")
+        message: "They were removed from the playlist since its last download. A song put back later is downloaded again."
+        confirmText: "Download"
+        Txt {
+            Layout.fillWidth: true; tone: 3; font.pixelSize: Theme.tSmall
+            text: pruneSheet.stale.map(function(r) { return r.name + ": " + r.songs.slice(0, 5).join(", ") + (r.songs.length > 5 ? " and " + (r.songs.length - 5) + " more" : "") }).join("\n")
+        }
+        Check { id: pruneCheck; checked: true; text: "Move them to the Trash" }
+        onConfirmed: page.queuePlaylists(options, pruneCheck.checked)
+    }
 
     Connections {
         target: backend

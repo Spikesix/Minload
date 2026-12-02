@@ -110,9 +110,10 @@ class TaskManager:
             elif job['kind']=='Send':
                 emit(status='Copying',progress=-1,stage='Comparing with the player')
                 def step(done,total,name): emit(progress=done*100/max(1,total),stage=f'Copying {done+1} of {total}',detail=name)
-                try: n=device.send(payload['library'],payload['device'],payload.get('plain',False),payload.get('style','backslash'),step,runner.cancelled)
+                try: n,gone=device.send(payload['library'],payload['device'],payload.get('plain',False),payload.get('style','backslash'),step,runner.cancelled,payload.get('mirror',False))
                 except InterruptedError: raise Cancelled() from None
-                emit(status='Completed',progress=100,detail=f'{n} song{"s" if n!=1 else ""} copied' if n else 'The player was already up to date',output=str(Path(payload['device'])/device.MUSIC),stage='Saved')
+                said=[f'{n} song{"s" if n!=1 else ""} copied' if n else '',f'{gone} removed' if gone else '']
+                emit(status='Completed',progress=100,detail=' · '.join(x for x in said if x) or 'The player was already up to date',output=str(Path(payload['device'])/device.MUSIC),stage='Saved')
             else:
                 target=converter.destination(payload['source'],payload['folder'],payload['fmt'])
                 adjust=payload.get('adjust') or {}

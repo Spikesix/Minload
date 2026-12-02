@@ -27,6 +27,7 @@ COVER_FORMATS = ('mp4', 'mkv', 'mp3', 'm4a', 'opus', 'flac')
 SUFFIX_ROOM = 50
 ID_ROOM = 32
 MIN_TITLE = 16
+MANIFEST = '.minload-files.txt'   # one line per file saved from a playlist: '<extractor> <id>\t<path>'
 LONG_FOLDER = "This folder's path is too long for Windows file names. Choose a folder with a shorter path."
 
 def stem_template(style, profile, clip_tag, folder):
@@ -142,6 +143,8 @@ def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True,
     if search: args += ['--playlist-items', '1']
     if batch is not None:
         # A dead link in a saved playlist must not stop the rest; the job reports how many could not be saved.
+        # Each saved file is noted with its video, so a song later dropped from the playlist can be found again.
+        args += ['--print-to-file', 'after_move:%(extractor_key)s %(id)s\t%(filepath)s', str(folder / MANIFEST)]
         return [tools['yt-dlp'], *args, '--ignore-errors', '--batch-file', str(batch)]
     if info_json and Path(info_json).is_file():
         return [tools['yt-dlp'], *args, '--load-info-json', str(info_json)]

@@ -41,6 +41,22 @@ class Sources(unittest.TestCase):
     def test_batch_command(self):
         tools={'yt-dlp':'yt-dlp','ffmpeg':'ffmpeg'}; batch=self.write('b.txt','https://example.org/a\n')
         cmd=d.command(tools,'',self.root,'Audio','mp3','Best',batch=batch,album='Run: 100%',search=True,adjust={'metadata':True})
+        self.assertEqual(cmd[cmd.index('--print-to-file')+2],str(self.root/d.MANIFEST))
         self.assertEqual(cmd[-2:],['--batch-file',str(batch)]); self.assertIn('--ignore-errors',cmd); self.assertIn('pre_process:#Run\\: 100%%:#(?P<meta_album>.+)',cmd)
         self.assertEqual(cmd[cmd.index('--playlist-items')+1],'1'); self.assertNotIn('--',cmd)
         with self.assertRaises(ValueError): d.command(tools,'',self.root,'Audio','mp3','Best')
+
+    def test_stale_and_prune(self):
+        folder=self.root/'Run'; folder.mkdir()
+        for name in ('a.mp3','b.mp3','c.mp3'): (folder/name).write_bytes(b'x')
+        (folder/d.MANIFEST).write_text(f'Youtube aaaaaaaaaaa\t{folder}/a.mp3\nYoutube bbbbbbbbbbb\t{folder}/b.mp3\nSoundcloud 123\t{folder}/c.mp3\n',encoding='utf-8')
+        (folder/'.minload-audio-mp3-best.txt').write_text('youtube aaaaaaaaaaa\nyoutube bbbbbbbbbbb\nsoundcloud 123\n',encoding='utf-8')
+        playlist={'name':'Run','urls':['https://music.youtube.com/watch?v=aaaaaaaaaaa','https://soundcloud.com/x'],'search':False}
+        # b was dropped; the SoundCloud song has no YouTube id to compare, so it stays
+        songs=s.stale(folder,playlist); self.assertEqual(songs,[('bbbbbbbbbbb',folder/'b.mp3')])
+        self.assertEqual(s.stale(folder,dict(playlist,search=True)),[])
+        self.assertEqual(s.prune(folder,songs,lambda f:False),0); self.assertIn('bbbbbbbbbbb',(folder/'.minload-audio-mp3-best.txt').read_text())   # not moved: still remembered
+        self.assertEqual(s.prune(folder,songs,lambda f:f.unlink() or True),1)
+        self.assertEqual((folder/'.minload-audio-mp3-best.txt').read_text(),'youtube aaaaaaaaaaa\nsoundcloud 123\n')
+        self.assertNotIn('bbbbbbbbbbb',(folder/d.MANIFEST).read_text()); self.assertEqual(s.stale(folder,playlist),[])
+        self.assertEqual(s.video_id('https://youtu.be/aaaaaaaaaaa'),'aaaaaaaaaaa'); self.assertIsNone(s.video_id('https://example.org/watch?v=aaaaaaaaaaa'))

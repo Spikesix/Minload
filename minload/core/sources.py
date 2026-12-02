@@ -3,7 +3,7 @@ Each becomes {'name', 'urls', 'search'}; `search` means the links are YouTube Mu
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, quote_plus
 import csv, re, sqlite3, tempfile, zipfile
-from .downloader import valid_url
+from .downloader import valid_url, MANIFEST
 from .paths import trim
 
 FILES = ('.zip', '.db', '.csv', '.m3u', '.m3u8')
@@ -99,3 +99,40 @@ def load(sources):
             m['urls'] += [u for u in urls if u not in m['urls']]
     if not merged: raise ValueError('No playlist with web links was found there.')
     return list(merged.values())
+
+
+def video_id(url):
+    """The YouTube video id of a link, or None."""
+    p = urlsplit(url); host = p.hostname or ''
+    v = p.path[1:] if host == 'youtu.be' else parse_qs(p.query).get('v', [''])[0] if host.endswith('youtube.com') else ''
+    return v if _VIDEO_ID.fullmatch(v or '') else None
+
+
+def stale(folder, playlist):
+    """Songs saved in `folder` from YouTube whose video is no longer in the playlist: [(id, file)].
+    A playlist of searches has no ids to compare, and a file never noted in the folder's list is never touched."""
+    manifest = Path(folder) / MANIFEST
+    if playlist['search'] or not manifest.is_file(): return []
+    keep = {video_id(u) for u in playlist['urls']}
+    found = {}
+    for line in manifest.read_text(encoding='utf-8', errors='replace').splitlines():
+        head, _, path = line.partition('\t'); kind, _, ident = head.partition(' ')
+        if kind == 'Youtube' and ident not in keep and path: found[ident] = Path(folder) / Path(path).name
+    return [(i, f) for i, f in found.items() if f.is_file()]
+
+
+def prune(folder, songs, trash):
+    """Move `songs` (from `stale`) away with `trash(path) -> bool`, and forget them in the folder's archives and list,
+    so a song put back in the playlist later is downloaded again. A file that could not be moved is remembered as is."""
+    gone = {i for i, f in songs if trash(f)}
+    for book in Path(folder).glob('.minload-*.txt'):
+        lines = book.read_text(encoding='utf-8', errors='replace').splitlines(keepends=True)
+        kept = [l for l in lines if not _names(l, gone)]
+        if len(kept) != len(lines): book.write_text(''.join(kept), encoding='utf-8')
+    return len(gone)
+
+
+def _names(line, ids):
+    """Whether an archive line ('youtube <id>') or a list line ('Youtube <id>\t<path>') is about one of `ids`."""
+    head = line.split('\t', 1)[0].split()
+    return len(head) == 2 and head[0].lower() == 'youtube' and head[1] in ids

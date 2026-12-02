@@ -1,7 +1,7 @@
 """Qt adapter for the independent media engines. All network and engine work stays off the GUI thread."""
 import hashlib, json, os, platform, queue, re, subprocess, sys, threading
 from pathlib import Path
-from PySide6.QtCore import QObject, Signal, Slot, Property, QTimer, QStandardPaths, QUrl, QAbstractListModel, QModelIndex, Qt
+from PySide6.QtCore import QFile, QObject, Signal, Slot, Property, QTimer, QStandardPaths, QUrl, QAbstractListModel, QModelIndex, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from .core import downloader, converter, dependencies, metadata
 from .core import sources as sources_mod, device
@@ -14,7 +14,7 @@ FINAL = ('Completed','Failed','Cancelled')
 APP_VERSION = '26.3'
 DOWNLOAD_EXTRAS = ('metadata', 'cover', 'coverFile')
 # Music player: send new downloads on their own, plain names on the player, and the separator in its playlists.
-PLAYER_DEFAULTS = {'auto': 'true', 'plain': 'false', 'style': 'backslash'}
+PLAYER_DEFAULTS = {'auto': 'true', 'plain': 'false', 'style': 'backslash', 'mirror': 'false'}
 ENGINE_INFO = {
     'yt-dlp': {'name': 'yt-dlp', 'role': 'Reads links and downloads media', 'needed': 'Download',
                'plain': 'Reads a link (YouTube and over a thousand other sites) and downloads the video or audio.',
@@ -369,20 +369,36 @@ class Controller(QObject):
         try: self._lists=sources_mod.load(paths)
         except ValueError as e: self._lists=[]; self.message(str(e),'error')
         return [{'name':p['name'],'count':len(p['urls']),'search':p['search']} for p in self._lists]
-    @Slot('QVariantList',str,str,str,str,bool,'QVariantMap',result=bool)
-    def downloadPlaylists(self,picks,folder,kind,fmt,quality,dedupe,adjust=None):
+    def _chosen(self,picks,folder):
+        """[(playlist, name, its folder)] for the ticked rows, the name as typed or the playlist's own."""
+        out=[]
+        for p in picks:
+            playlist=self._lists[int(p['index'])]; name=str(p.get('name') or '').strip() or playlist['name']
+            out.append((playlist,name,Path(folder)/sources_mod.folder_name(name)))
+        return out
+    @Slot('QVariantList',str,result='QVariantList')
+    def staleSongs(self,picks,folder):
+        """Per ticked playlist already downloaded here, the songs no longer in it, for the user to confirm."""
+        try: rows=[{'name':n,'songs':[f.name for _,f in sources_mod.stale(t,p)]} for p,n,t in self._chosen(picks,folder)]
+        except (OSError,LookupError,ValueError): return []
+        return [r for r in rows if r['songs']]
+    @Slot('QVariantList',str,str,str,str,bool,'QVariantMap',bool,result=bool)
+    def downloadPlaylists(self,picks,folder,kind,fmt,quality,dedupe,adjust=None,prune=False):
         """One job per ticked playlist, into a folder named after it, with that name as the album."""
         try:
             if self._busy or not self.readyDownload: raise ValueError('Set up yt-dlp, FFmpeg and FFprobe in Engines first.')
-            chosen=[(self._lists[int(p['index'])],str(p.get('name') or '').strip()) for p in picks]
+            chosen=self._chosen(picks,folder)
             if not chosen: raise ValueError('Tick at least one playlist.')
-            names=[n or p['name'] for p,n in chosen]
+            names=[n for _,n,_ in chosen]
             if len({sources_mod.folder_name(n).lower() for n in names})<len(names): raise ValueError('Two playlists would share a folder. Rename one of them.')
             adjust={k:v for k,v in dict(adjust or {}).items() if v not in (None,'',False,0)}
             cache=self.root/'cache'/'playlists'; cache.mkdir(parents=True,exist_ok=True)
             jobs=[]
-            for (p,_),name in zip(chosen,names):
-                target=Path(folder)/sources_mod.folder_name(name); target.mkdir(parents=True,exist_ok=True)
+            removed=0
+            for p,name,target in chosen:
+                target.mkdir(parents=True,exist_ok=True)
+                # To the Trash, so a song removed by mistake can be put back.
+                if prune: removed+=sources_mod.prune(target,sources_mod.stale(target,p),lambda f:QFile.moveToTrash(str(f)))
                 text='\n'.join(p['urls'])+'\n'
                 # Named by content, so a retry or the same playlist queued again reuses one file.
                 batch=cache/(hashlib.sha1(text.encode()).hexdigest()+'.txt'); batch.write_text(text,encoding='utf-8')
@@ -391,7 +407,8 @@ class Controller(QObject):
                 jobs.append((name,payload))
             profile=f'{fmt.upper()} · {quality if quality!="Best" else "best quality"}'+adjust_label(adjust)
             self._batches['Download']=[self.manager.add('Download',n,pl,profile)['id'] for n,pl in jobs]
-            self.publish(); self.message(f'{len(jobs)} playlist{"s" if len(jobs)>1 else ""} added to the queue.','success'); return True
+            gone=f' {removed} song{"s" if removed>1 else ""} moved to the Trash.' if removed else ''
+            self.publish(); self.message(f'{len(jobs)} playlist{"s" if len(jobs)>1 else ""} added to the queue.'+gone,'success'); return True
         except Exception as e: self.message(str(e),'error'); return False
     # ---- music player -----------------------------------------------------
     def _known(self):
@@ -404,7 +421,7 @@ class Controller(QObject):
     @Property('QVariantMap',notify=playersChanged)
     def playerOptions(self):
         o={k:self.settings.get('player/'+k,v) for k,v in PLAYER_DEFAULTS.items()}
-        return {'auto':o['auto']=='true','plain':o['plain']=='true','style':o['style']}
+        return {'auto':o['auto']=='true','plain':o['plain']=='true','style':o['style'],'mirror':o['mirror']=='true'}
     @Slot()
     def refreshPlayers(self):
         try: self._players=device.drives()
@@ -414,14 +431,19 @@ class Controller(QObject):
     def setPlayerOption(self,name,value):
         if name in PLAYER_DEFAULTS:
             self.settings.set('player/'+name,value if name=='style' else 'true' if value else 'false'); self.playersChanged.emit()
-    @Slot(str)
-    def sendToPlayer(self,path): self._send(next((d for d in self._players if d['path']==path),None))
-    def _send(self,drive):
+    @Slot(str,result='QVariantList')
+    def playerRemovals(self,path):
+        """What a mirror would delete on that player, as paths inside it, for the user to confirm."""
+        try: return [f.relative_to(path).as_posix() for f in device.plan(self.settings.folder,path,self.playerOptions['plain'],self.playerOptions['style'])[2]]
+        except OSError: return []
+    @Slot(str,bool)
+    def sendToPlayer(self,path,mirror=False): self._send(next((d for d in self._players if d['path']==path),None),mirror)
+    def _send(self,drive,mirror=False):
         if not drive or not Path(drive['path']).is_dir(): self.message('That player is no longer plugged in.','error'); return
         if any(j['kind']=='Send' and j['status'] not in FINAL for j in self.manager.jobs): return
         o=self.playerOptions
-        payload=dict(library=self.settings.folder,device=drive['path'],id=drive['id'],label=drive['label'],plain=o['plain'],style=o['style'])
-        self.manager.add('Send','To '+drive['label'],payload,'Music player'+(' · plain names' if o['plain'] else ''))
+        payload=dict(library=self.settings.folder,device=drive['path'],id=drive['id'],label=drive['label'],plain=o['plain'],style=o['style'],mirror=mirror)
+        self.manager.add('Send','To '+drive['label'],payload,'Music player'+(' · plain names' if o['plain'] else '')+(' · mirror' if mirror else ''))
         self.publish(); self.message('Sending your music to '+drive['label']+'.','success')
     def _after(self,finished):
         """A good send makes the drive a known player; downloads that brought new files go to a known player plugged in."""

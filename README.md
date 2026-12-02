@@ -21,7 +21,8 @@ The app is not code-signed, so Windows SmartScreen may show a warning on first r
 
 - Download video or audio from one or more links, playlists and channels
 - Download playlists kept outside a site, each into its own folder: a NewPipe backup (`.zip` or `newpipe.db`), a Google Takeout or LastWave export (`.csv`, `.m3u`), or a NewPipe share link. Running it again only fetches the new songs
-- Send the downloaded songs and their playlists (`.m3u8`) to a music player plugged in over USB, by hand or after each download once it is known. Optional plain file names for players that cannot read accents or symbols. Nothing on the player is deleted
+- Send the downloaded songs and their playlists (`.m3u8`) to a music player plugged in over USB, by hand or after each download once it is known. Optional plain file names for players that cannot read accents or symbols, and an optional mirror that removes from the player what was removed here (after confirmation; otherwise nothing on the player is deleted)
+- Update a playlist from a newer backup: songs dropped from it are listed, and can be moved to the Trash
 - Preview a link before downloading (title, thumbnail, duration, available quality, size)
 - Optional adjustments for a download: a part of the video, playlist items, subtitles, file name style, speed limit
 - Write the title, artist, date and cover into downloaded files, and save the cover as a JPG beside them

@@ -22,19 +22,21 @@ def plain_name(name):
 
 
 def plan(library, device, plain=False, style='backslash'):
-    """What a send does: [(source, destination)] to copy, and {playlist path: text} for one playlist per folder.
+    """What a send does: [(source, destination)] to copy, {playlist path: text} for one playlist per folder, and
+    [file] that a mirror removes: songs in the player's copy of a playlist folder that are gone from this computer.
+    Songs at the root of Music, and folders Minload does not send, may be the owner's own and are never listed.
     The library is the download folder: its loose songs go to Music, each sub-folder (a playlist) to Music/<folder>.
     Only what Minload saved as audio goes: the folder's audio archive names the format, so the rest of a Downloads
     folder (other music, videos, a WebM video beside WebM audio aside) stays on the computer."""
     library, music = Path(library), Path(device) / MUSIC
     folders = [library] + sorted(p for p in library.iterdir() if p.is_dir() and not p.name.startswith('.'))
-    copies, playlists = [], {}
+    copies, playlists, removals = [], {}, []
     for folder in folders:
         kinds = {'.' + m.group(1) for a in folder.glob('.minload-audio-*.txt') if (m := re.match(r'\.minload-audio-(\w+)-', a.name))}
         songs = sorted((f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in kinds and not f.name.startswith('.')),
                        key=lambda f: (f.stat().st_mtime, f.name))   # download order, which is the playlist's order
-        if not songs: continue
         sub = '' if folder == library else plain_name(folder.name) if plain else folder.name
+        if not songs and not (sub and kinds): continue   # a playlist emptied here still has its copy cleaned
         names, taken = [], set()
         for f in songs:
             name = plain_name(f.name) if plain else f.name
@@ -47,13 +49,17 @@ def plan(library, device, plain=False, style='backslash'):
             # Beside the folder, not in it, with paths relative to it: the form these players read.
             sep = STYLES.get(style, '\\')
             playlists[music / (sub + '.m3u8')] = '#EXTM3U\r\n' + ''.join(f'{sub}{sep}{n}\r\n' for n in names)
-    return copies, playlists
+            there = music / sub
+            if there.is_dir():
+                removals += sorted(f for f in there.iterdir() if f.is_file() and f.suffix.lower() in AUDIO and f.name.lower() not in taken)
+    return copies, playlists, removals
 
 
-def send(library, device, plain=False, style='backslash', progress=lambda done, total, name: None, cancelled=None):
+def send(library, device, plain=False, style='backslash', progress=lambda done, total, name: None, cancelled=None, mirror=False):
     """Copy what `plan` lists, each song under a temporary name first so an unplugged player keeps no half file.
-    Returns the number of songs copied."""
-    copies, playlists = plan(library, device, plain, style)
+    With `mirror`, the songs `plan` lists as gone are deleted from the player afterwards.
+    Returns the numbers of songs copied and removed."""
+    copies, playlists, removals = plan(library, device, plain, style)
     for i, (source, target) in enumerate(copies):
         if cancelled is not None and cancelled.is_set(): raise InterruptedError
         progress(i, len(copies), source.name)
@@ -64,7 +70,9 @@ def send(library, device, plain=False, style='backslash', progress=lambda done, 
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.is_file() or path.read_text(encoding='utf-8', errors='replace') != text:
             with open(path, 'w', encoding='utf-8', newline='') as f: f.write(text)
-    return len(copies)
+    if not mirror: return len(copies), 0
+    for f in removals: f.unlink(missing_ok=True)
+    return len(copies), len(removals)
 
 
 def drives():

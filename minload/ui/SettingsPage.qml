@@ -50,6 +50,12 @@ Item {
                 summary: "Copies your downloaded songs to a player plugged in over USB."
                 readonly property var options: backend.playerOptions
                 Component.onCompleted: backend.refreshPlayers()
+                // A mirror deletes on the player, so what it would delete is shown first.
+                function send(drive) {
+                    var gone = options.mirror ? backend.playerRemovals(drive.path) : []
+                    if (gone.length) { mirrorSheet.drive = drive; mirrorSheet.files = gone; mirrorSheet.open() }
+                    else backend.sendToPlayer(drive.path, false)
+                }
                 Repeater {
                     model: backend.players
                     delegate: RowLayout {
@@ -59,18 +65,23 @@ Item {
                         Txt { text: modelData.label; font.weight: Font.DemiBold }
                         Txt { Layout.fillWidth: true; tone: 3; font.pixelSize: Theme.tSmall; text: modelData.path; wrapMode: Text.NoWrap; elide: Text.ElideMiddle }
                         Tag { visible: modelData.known; tone: "petrol"; text: "Known player" }
-                        Btn { text: "Send"; iconName: "download"; kind: modelData.known ? "primary" : "secondary"; enabled: !!backend.folder; onClicked: backend.sendToPlayer(modelData.path) }
+                        Btn { text: "Send"; iconName: "download"; kind: modelData.known ? "primary" : "secondary"; enabled: !!backend.folder; onClicked: player.send(modelData) }
                     }
                 }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 12
-                    Txt { Layout.fillWidth: true; tone: 2; font.pixelSize: Theme.tSmall; text: backend.players.length ? "Sends the audio Minload saved in the download folder and its playlist folders (songs saved with “Skip links already saved” off are left out). Nothing on the player is ever deleted. A first send makes it a known player." : "No removable drive found. Plug the player in (as a USB drive, not a phone in MTP mode), then refresh." }
+                    Txt { Layout.fillWidth: true; tone: 2; font.pixelSize: Theme.tSmall; text: backend.players.length ? "Sends the audio Minload saved in the download folder and its playlist folders (songs saved with “Skip links already saved” off are left out). Nothing on the player is deleted unless you turn on the mirror below. A first send makes it a known player." : "No removable drive found. Plug the player in (as a USB drive, not a phone in MTP mode), then refresh." }
                     Btn { text: "Refresh"; iconName: "retry"; compact: true; kind: "ghost"; onClicked: backend.refreshPlayers() }
                 }
                 Toggle {
                     Layout.fillWidth: true; text: "Send new downloads automatically"
                     note: "When downloads bring new songs and a known player is plugged in."
                     checked: player.options.auto; onToggled: backend.setPlayerOption("auto", checked)
+                }
+                Toggle {
+                    Layout.fillWidth: true; text: "Mirror: remove from the player what is gone from this computer"
+                    note: "Songs removed from a playlist folder here are deleted from the player's copy of it, when you press Send and confirm. Other files on the player, and automatic sends, are never affected."
+                    checked: player.options.mirror; onToggled: backend.setPlayerOption("mirror", checked)
                 }
                 Toggle {
                     Layout.fillWidth: true; text: "Plain file names on the player"
@@ -87,6 +98,17 @@ Item {
                         onPicked: function(i) { backend.setPlayerOption("style", i === 1 ? "slash" : "backslash") }
                     }
                 }
+            }
+
+            Sheet {
+                id: mirrorSheet
+                property var drive: ({})
+                property var files: []
+                title: "Remove " + files.length + (files.length === 1 ? " song" : " songs") + " from " + (drive.label || "the player") + "?"
+                message: "They are in the player's playlist folders but no longer on this computer. New songs are copied as usual."
+                confirmText: "Send and remove"; danger: true
+                Txt { Layout.fillWidth: true; tone: 3; font.pixelSize: Theme.tSmall; text: mirrorSheet.files.slice(0, 8).join("\n") + (mirrorSheet.files.length > 8 ? "\nand " + (mirrorSheet.files.length - 8) + " more" : "") }
+                onConfirmed: backend.sendToPlayer(drive.path, true)
             }
 
             StationPanel {
