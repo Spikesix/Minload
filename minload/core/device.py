@@ -23,12 +23,15 @@ def plain_name(name):
 
 def plan(library, device, plain=False, style='backslash'):
     """What a send does: [(source, destination)] to copy, and {playlist path: text} for one playlist per folder.
-    The library is the download folder: its loose songs go to Music, each sub-folder (a playlist) to Music/<folder>."""
+    The library is the download folder: its loose songs go to Music, each sub-folder (a playlist) to Music/<folder>.
+    Only what Minload saved as audio goes: the folder's audio archive names the format, so the rest of a Downloads
+    folder (other music, videos, a WebM video beside WebM audio aside) stays on the computer."""
     library, music = Path(library), Path(device) / MUSIC
     folders = [library] + sorted(p for p in library.iterdir() if p.is_dir() and not p.name.startswith('.'))
     copies, playlists = [], {}
     for folder in folders:
-        songs = sorted((f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in AUDIO and not f.name.startswith('.')),
+        kinds = {'.' + m.group(1) for a in folder.glob('.minload-audio-*.txt') if (m := re.match(r'\.minload-audio-(\w+)-', a.name))}
+        songs = sorted((f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in kinds and not f.name.startswith('.')),
                        key=lambda f: (f.stat().st_mtime, f.name))   # download order, which is the playlist's order
         if not songs: continue
         sub = '' if folder == library else plain_name(folder.name) if plain else folder.name

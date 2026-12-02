@@ -64,7 +64,7 @@ Item {
                 }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 12
-                    Txt { Layout.fillWidth: true; tone: 2; font.pixelSize: Theme.tSmall; text: backend.players.length ? "Songs already on the player are left as they are; nothing on it is ever deleted. A first send makes it a known player." : "No removable drive found. Plug the player in (as a USB drive, not a phone in MTP mode), then refresh." }
+                    Txt { Layout.fillWidth: true; tone: 2; font.pixelSize: Theme.tSmall; text: backend.players.length ? "Sends the audio Minload saved in the download folder and its playlist folders (songs saved with “Skip links already saved” off are left out). Nothing on the player is ever deleted. A first send makes it a known player." : "No removable drive found. Plug the player in (as a USB drive, not a phone in MTP mode), then refresh." }
                     Btn { text: "Refresh"; iconName: "retry"; compact: true; kind: "ghost"; onClicked: backend.refreshPlayers() }
                 }
                 Toggle {
