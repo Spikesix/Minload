@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QFile, QObject, Signal, Slot, Property, QTimer, QStandardPaths, QUrl, QAbstractListModel, QModelIndex, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from .core import downloader, converter, dependencies, metadata
-from .core import sources as sources_mod, device
+from .core import sources as sources_mod, device, library
 from .core.task_manager import TaskManager
 from .core.settings import Settings
 from .core.history import History
@@ -79,7 +79,7 @@ class JobModel(QAbstractListModel):
 
 class Controller(QObject):
     changed=Signal(); noticeChanged=Signal(); settingsChanged=Signal(); toolsChanged=Signal(); previewChanged=Signal(); historyChanged=Signal()
-    versionsChanged=Signal(); updatesChanged=Signal(); setupChanged=Signal(); playersChanged=Signal()
+    versionsChanged=Signal(); updatesChanged=Signal(); setupChanged=Signal(); playersChanged=Signal(); libraryChanged=Signal()
     def __init__(self):
         super().__init__(); self.settings=Settings(); self.manager=TaskManager(); self.model=JobModel(self)
         self.root=data_root(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)); self.root.mkdir(parents=True,exist_ok=True)
@@ -87,7 +87,7 @@ class Controller(QObject):
         self.history=History(self.root/'history.sqlite3'); self._notice=''; self._tone='info'; self._busy=False; self.dep_events=queue.Queue()
         self._preview={}; self._local=[]; self._running=set(); self._errors={'remote':'','local':''}; self._gen={'remote':0,'local':0}; self._inspection_workers=0
         self._versions={}; self._version_cache={}; self._updates={}; self._checking=False
-        self._setup_log=[]; self._setup_progress=-1.0; self._setup_bundle=''; self._setup_steps={}; self._batches={'Download':[],'Convert':[]}; self._lists=[]; self._players=[]
+        self._setup_log=[]; self._setup_progress=-1.0; self._setup_bundle=''; self._setup_steps={}; self._batches={'Download':[],'Convert':[]}; self._lists=[]; self._players=[]; self._library=[]
         self._reduce=reduce_motion()
         self.changed.connect(self.toolsChanged); self.previewChanged.connect(self.toolsChanged)
         self._resolve()
@@ -421,6 +421,36 @@ class Controller(QObject):
             gone=f' {removed} song{"s" if removed>1 else ""} moved to the Trash.' if removed else ''
             self.publish(); self.message(f'{len(jobs)} playlist{"s" if len(jobs)>1 else ""} added to the queue.'+gone,'success'); return True
         except Exception as e: self.message(str(e),'error'); return False
+    # ---- library ----------------------------------------------------------
+    @Property('QVariantList',notify=libraryChanged)
+    def libraryRows(self): return self._library
+    @Slot()
+    def refreshLibrary(self):
+        # shortcut: reads the folders on the GUI thread (file names only, no media); move to a thread if libraries get huge.
+        try: self._library=library.scan(self.settings.folder)
+        except OSError as e: self._library=[]; self.message('Could not read the download folder: '+str(e),'error')
+        self.libraryChanged.emit()
+    @Slot(str)
+    def repairFolder(self,path):
+        """Fetch again the songs of a folder whose file is gone, in the format each was saved in."""
+        try:
+            if self._busy or not self.readyDownload: raise ValueError('Set up yt-dlp, FFmpeg and FFprobe in Engines first.')
+            folder=Path(path); found=library.check(folder)['missing']
+            if not found: self.message('Nothing is missing in this folder.','success'); return
+            cache=self.root/'cache'/'playlists'; cache.mkdir(parents=True,exist_ok=True)
+            extras={k:True for k,v in self.downloadExtras.items() if v}; ids=[]
+            for archive,missing in found.items():
+                kind,fmt,quality=library.profile(archive)
+                text=''.join(f'https://www.youtube.com/watch?v={v}\n' for v in missing)
+                batch=cache/(hashlib.sha1(text.encode()).hexdigest()+'.txt'); batch.write_text(text,encoding='utf-8')
+                # shortcut: the album is the folder's name, which may differ from the playlist's (characters Windows refuses).
+                payload=dict(url='',folder=str(folder),kind=kind,fmt=fmt,quality=quality,dedupe=True,adjust=extras,batch=str(batch),album=folder.name if folder!=Path(self.settings.folder) else None,search=False,count=len(missing))
+                downloader.command(self.tools,**{k:v for k,v in payload.items() if k!='count'})
+                library.forget(folder,archive,missing)
+                ids.append(self.manager.add('Download',(folder.name or 'Download folder')+' · repair',payload,f'{fmt.upper()} · {len(missing)} missing')['id'])
+            self._queued(ids); self.publish(); self.message(f'{sum(map(len,found.values()))} missing song(s) queued again.','success')
+        except Exception as e: self.message(str(e),'error')
+
     # ---- music player -----------------------------------------------------
     def _known(self):
         try: return dict(json.loads(self.settings.get('player/known','{}')))
@@ -463,6 +493,7 @@ class Controller(QObject):
                 known=self._known()
                 if job['payload']['id'] not in known:
                     known[job['payload']['id']]=job['payload']['label']; self.settings.set('player/known',json.dumps(known)); self.playersChanged.emit()
+        if any(j['kind']=='Download' for j in finished): self.refreshLibrary()
         fresh=any(j['kind']=='Download' and j['status']=='Completed' and j.get('output') for j in finished)
         pending=any(j['kind']=='Download' and j['status'] not in FINAL for j in self.manager.jobs)
         if fresh and not pending and self.playerOptions['auto']:

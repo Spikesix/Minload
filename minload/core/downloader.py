@@ -27,7 +27,7 @@ COVER_FORMATS = ('mp4', 'mkv', 'mp3', 'm4a', 'opus', 'flac')
 SUFFIX_ROOM = 50
 ID_ROOM = 32
 MIN_TITLE = 16
-MANIFEST = '.minload-files.txt'   # one line per file saved from a playlist: '<extractor> <id>\t<path>'
+MANIFEST = '.minload-files.txt'   # one line per file saved: '<extractor> <id>\t<path>'
 # yt-dlp downloads and converts here, and moves a file into the folder only once it is finished. Converting to
 # another format writes straight into the final name, so a stopped job left a cut file there that the next run
 # took as already downloaded, and archived for good. The task manager empties this folder before and after a job.
@@ -149,10 +149,12 @@ def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True,
         args += ['--write-thumbnail', '--convert-thumbnails', 'jpg', '--no-write-playlist-metafiles']
     if a['rate']: args += ['--limit-rate', f'{a["rate"]}M']
     if search: args += ['--playlist-items', '1']
+    if not clip:
+        # Each saved file is noted with its video: a song dropped from a playlist, or a file gone from the folder,
+        # can be found again. A part is not the video, so it is not noted.
+        args += ['--print-to-file', 'after_move:%(extractor_key)s %(id)s\t%(filepath)s', str(folder / MANIFEST)]
     if batch is not None:
         # A dead link in a saved playlist must not stop the rest; the job reports how many could not be saved.
-        # Each saved file is noted with its video, so a song later dropped from the playlist can be found again.
-        args += ['--print-to-file', 'after_move:%(extractor_key)s %(id)s\t%(filepath)s', str(folder / MANIFEST)]
         return [tools['yt-dlp'], *args, '--ignore-errors', '--batch-file', str(batch)]
     if info_json and Path(info_json).is_file():
         return [tools['yt-dlp'], *args, '--load-info-json', str(info_json)]

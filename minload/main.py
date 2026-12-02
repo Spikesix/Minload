@@ -7,7 +7,7 @@ from PySide6.QtCore import QTimer
 from .controller import Controller
 from .core.paths import data_root
 
-PAGES = 5
+PAGES = 6
 
 
 def load_fonts(base):

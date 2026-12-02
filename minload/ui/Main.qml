@@ -30,15 +30,15 @@ ApplicationWindow {
     property string logId: ""
     // Only the visible page is built before the first frame; the rest are prepared in the background right after.
     property bool warmed: false
-    readonly property var slots: [slot0, slot1, slot2, slot3, slot4]
+    readonly property var slots: [slot0, slot1, slot2, slot3, slot4, slot5]
     readonly property var current: slots[page].item
-    readonly property var fallbackTitles: ["Download", "Convert", "History", "Engines", "Settings"]
+    readonly property var fallbackTitles: ["Download", "Convert", "Library", "History", "Engines", "Settings"]
     function pageItem(i) { var s = slots[i]; s.forced = true; s.asynchronous = false; return s.item }
     property var downloadPage: slot0.item
     property var convertPage: slot1.item
     Timer { interval: 350; running: true; onTriggered: win.warmed = true }
     readonly property var nav: [
-        { label: "Download", icon: "download" }, { label: "Convert", icon: "convert" }, { label: "History", icon: "history" },
+        { label: "Download", icon: "download" }, { label: "Convert", icon: "convert" }, { label: "Library", icon: "playlist" }, { label: "History", icon: "history" },
         { label: "Engines", icon: "engines" }, { label: "Settings", icon: "settings" } ]
 
     function goTo(p) { if (p >= 0 && p < slots.length && p !== page) page = p }
@@ -56,7 +56,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        if (backend.firstRun && !backend.readyDownload) page = 3
+        if (backend.firstRun && !backend.readyDownload) page = 4
         else if (backend.firstRun) backend.finishOnboarding()
     }
     onClosing: function(event) { if (backend.active || backend.installing) { event.accepted = false; closeSheet.open() } }
@@ -104,6 +104,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+3"; onActivated: win.goTo(2) }
     Shortcut { sequence: "Ctrl+4"; onActivated: win.goTo(3) }
     Shortcut { sequence: "Ctrl+5"; onActivated: win.goTo(4) }
+    Shortcut { sequence: "Ctrl+6"; onActivated: win.goTo(5) }
     Shortcut { sequence: "Ctrl+J"; onActivated: win.toggleActivity() }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.chooseFiles() }
     Shortcut { sequence: "Ctrl+L"; onActivated: { win.goTo(0); win.pageItem(0).focusLinks() } }
@@ -201,7 +202,7 @@ ApplicationWindow {
                             Text { Layout.fillWidth: true; text: "Portable · data beside the app"; color: Theme.ink3; font.family: Theme.sans; font.pixelSize: 11; elide: Text.ElideRight }
                         }
                     }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.goTo(3); Accessible.role: Accessible.Button; Accessible.name: "Open Engines" }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.goTo(4); Accessible.role: Accessible.Button; Accessible.name: "Open Engines" }
                 }
             }
         }
@@ -245,9 +246,10 @@ ApplicationWindow {
                 width: parent.width
                 PageSlot { id: slot0; index: 0; currentPage: win.page; warm: win.warmed; sourceComponent: Component { DownloadPage { objectName: "downloadPage"; shell: win } } }
                 PageSlot { id: slot1; index: 1; currentPage: win.page; warm: win.warmed; sourceComponent: Component { ConvertPage { objectName: "convertPage"; shell: win } } }
-                PageSlot { id: slot2; index: 2; currentPage: win.page; warm: win.warmed; sourceComponent: Component { HistoryPage { shell: win } } }
-                PageSlot { id: slot3; index: 3; currentPage: win.page; warm: win.warmed; sourceComponent: Component { EnginesPage { objectName: "enginesPage"; shell: win } } }
-                PageSlot { id: slot4; index: 4; currentPage: win.page; warm: win.warmed; sourceComponent: Component { SettingsPage { shell: win } } }
+                PageSlot { id: slot2; index: 2; currentPage: win.page; warm: win.warmed; sourceComponent: Component { LibraryPage { objectName: "libraryPage"; shell: win } } }
+                PageSlot { id: slot3; index: 3; currentPage: win.page; warm: win.warmed; sourceComponent: Component { HistoryPage { shell: win } } }
+                PageSlot { id: slot4; index: 4; currentPage: win.page; warm: win.warmed; sourceComponent: Component { EnginesPage { objectName: "enginesPage"; shell: win } } }
+                PageSlot { id: slot5; index: 5; currentPage: win.page; warm: win.warmed; sourceComponent: Component { SettingsPage { shell: win } } }
             }
             // drag links or files anywhere onto the work area
             DropArea {
