@@ -1,0 +1,11 @@
+Minload Studio is MIT licensed (LICENSE.txt). It includes:
+
+- Qt 6 and Qt for Python (PySide6), LGPL-3.0. The Qt libraries ship as separate files in _internal\ and can be replaced.
+  Source: https://code.qt.io  License: https://www.gnu.org/licenses/lgpl-3.0.html
+- Python runtime, PSF License 2.0. https://docs.python.org/3/license.html
+- Overpass and Overpass Mono typefaces, SIL Open Font License 1.1 (_internal\minload\assets\fonts\OFL.txt).
+
+Media engines are NOT included. On request, Minload downloads them from their official GitHub releases:
+- yt-dlp (Unlicense), https://github.com/yt-dlp/yt-dlp
+- FFmpeg/FFprobe GPL builds from BtbN/FFmpeg-Builds (GPL-3.0), https://github.com/BtbN/FFmpeg-Builds
+- Deno (MIT), https://github.com/denoland/deno

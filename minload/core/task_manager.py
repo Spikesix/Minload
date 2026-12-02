@@ -45,13 +45,15 @@ class TaskManager:
                 self.thread=threading.Thread(target=self._work,args=(job.copy(),dict(tools),self.runner),daemon=True); self.thread.start()
         return changed,finished
     def _work(self, job, tools, runner):
-        payload=job['payload']; outputs=[]; temp=None; job_logs=[]
+        payload=job['payload']; outputs=[]; temp=None; work=None; job_logs=[]
         def emit(**kw):
             if 'log' in kw: job_logs.append(kw['log']); del job_logs[:-80]
             self.events.put((job['id'],kw))
         try:
             if job['kind']=='Download':
                 args=downloader.command(tools,**payload)
+                # Whatever a stopped job left half-done is dropped, so it is fetched again rather than taken as saved.
+                if payload.get('folder'): work=Path(payload['folder']).expanduser().resolve()/downloader.WORK; shutil.rmtree(work,ignore_errors=True)
                 state={'part':0,'parts':1,'stage':''}
                 def stage(text):
                     if text and text!=state['stage']: state['stage']=text; emit(stage=text)
@@ -147,3 +149,4 @@ class TaskManager:
             emit(status='Failed',detail=friendly(reason),log=str(e))
         finally:
             if temp: shutil.rmtree(temp,ignore_errors=True)
+            if work: shutil.rmtree(work,ignore_errors=True)

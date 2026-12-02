@@ -1,0 +1,9 @@
+module QtWayland.Compositor.QtShell
+export 6.12 1
+linktarget Qt6::WaylandCompositorQtShell
+optional plugin waylandcompositorqtshellplugin
+classname QtWayland_Compositor_QtShellPlugin
+typeinfo plugins.qmltypes
+depends QtQuick
+prefer :/qt-project.org/imports/QtWayland/Compositor/QtShell/
+

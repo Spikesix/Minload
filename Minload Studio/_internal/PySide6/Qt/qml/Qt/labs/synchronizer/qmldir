@@ -1,0 +1,9 @@
+module Qt.labs.synchronizer
+export 6.12
+linktarget Qt6::LabsSynchronizerplugin
+optional plugin labssynchronizerplugin
+classname Qt_labs_synchronizerPlugin
+typeinfo plugins.qmltypes
+depends QtQml auto
+prefer :/qt-project.org/imports/Qt/labs/synchronizer/
+

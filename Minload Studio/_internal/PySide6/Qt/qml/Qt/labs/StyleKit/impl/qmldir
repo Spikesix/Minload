@@ -1,0 +1,18 @@
+module Qt.labs.StyleKit.impl
+export 254.254
+linktarget Qt6::LabsStyleKitImplplugin
+optional plugin labsstylekitimplplugin
+classname Qt_labs_StyleKit_implPlugin
+typeinfo plugins.qmltypes
+depends QtQuick auto
+prefer :/qt-project.org/imports/Qt/labs/StyleKit/impl/
+BackgroundAndIndicatorDelegate 254.0 BackgroundAndIndicatorDelegate.qml
+BackgroundDelegate 254.0 BackgroundDelegate.qml
+BusyIndicatorDelegate 254.0 BusyIndicatorDelegate.qml
+FallbackStyle 254.0 FallbackStyle.qml
+HandleDelegate 254.0 HandleDelegate.qml
+IndicatorDelegate 254.0 IndicatorDelegate.qml
+ProgressDelegate 254.0 ProgressDelegate.qml
+ContentItemIndicator 254.0 ContentItemIndicator.qml
+Shadow 254.0 Shadow.qml
+

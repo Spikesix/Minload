@@ -1,0 +1,10 @@
+module Qt.labs.animation
+export 6.12
+linktarget Qt6::labsanimationplugin
+optional plugin labsanimationplugin
+classname QtLabsAnimationPlugin
+typeinfo plugins.qmltypes
+depends QtQml auto
+depends QtQuick auto
+prefer :/qt-project.org/imports/Qt/labs/animation/
+
