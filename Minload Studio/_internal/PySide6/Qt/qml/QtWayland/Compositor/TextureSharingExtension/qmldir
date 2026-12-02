@@ -1,9 +1,0 @@
-module QtWayland.Compositor.TextureSharingExtension
-export 254.254 1
-linktarget Qt6::WaylandTextureSharingExtension
-plugin waylandtexturesharingextensionplugin
-classname QWaylandTextureSharingExtensionPlugin
-typeinfo plugins.qmltypes
-prefer :/qt-project.org/imports/QtWayland/Compositor/TextureSharingExtension/
-depends QtQuick
-

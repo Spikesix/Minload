@@ -1,8 +1,0 @@
-module Qt.labs.assetdownloader
-export 254.254
-linktarget Qt6::QmlAssetDownloaderPrivateplugin
-optional plugin qmlassetdownloaderprivateplugin
-classname Qt_labs_assetdownloaderPlugin
-typeinfo plugins.qmltypes
-prefer :/qt-project.org/imports/Qt/labs/assetdownloader/
-
