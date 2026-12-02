@@ -1,10 +1,10 @@
 """Qt adapter for the independent media engines. All network and engine work stays off the GUI thread."""
-import hashlib, os, platform, queue, re, subprocess, sys, threading
+import hashlib, json, os, platform, queue, re, subprocess, sys, threading
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Slot, Property, QTimer, QStandardPaths, QUrl, QAbstractListModel, QModelIndex, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from .core import downloader, converter, dependencies, metadata
-from .core import sources as sources_mod
+from .core import sources as sources_mod, device
 from .core.task_manager import TaskManager
 from .core.settings import Settings
 from .core.history import History
@@ -13,6 +13,8 @@ from .core.paths import data_root, project_root
 FINAL = ('Completed','Failed','Cancelled')
 APP_VERSION = '26.3'
 DOWNLOAD_EXTRAS = ('metadata', 'cover', 'coverFile')
+# Music player: send new downloads on their own, plain names on the player, and the separator in its playlists.
+PLAYER_DEFAULTS = {'auto': 'true', 'plain': 'false', 'style': 'backslash'}
 ENGINE_INFO = {
     'yt-dlp': {'name': 'yt-dlp', 'role': 'Reads links and downloads media', 'needed': 'Download',
                'plain': 'Reads a link (YouTube and over a thousand other sites) and downloads the video or audio.',
@@ -77,7 +79,7 @@ class JobModel(QAbstractListModel):
 
 class Controller(QObject):
     changed=Signal(); noticeChanged=Signal(); settingsChanged=Signal(); toolsChanged=Signal(); previewChanged=Signal(); historyChanged=Signal()
-    versionsChanged=Signal(); updatesChanged=Signal(); setupChanged=Signal()
+    versionsChanged=Signal(); updatesChanged=Signal(); setupChanged=Signal(); playersChanged=Signal()
     def __init__(self):
         super().__init__(); self.settings=Settings(); self.manager=TaskManager(); self.model=JobModel(self)
         self.root=data_root(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)); self.root.mkdir(parents=True,exist_ok=True)
@@ -85,7 +87,7 @@ class Controller(QObject):
         self.history=History(self.root/'history.sqlite3'); self._notice=''; self._tone='info'; self._busy=False; self.dep_events=queue.Queue()
         self._preview={}; self._local=[]; self._running=set(); self._errors={'remote':'','local':''}; self._gen={'remote':0,'local':0}; self._inspection_workers=0
         self._versions={}; self._version_cache={}; self._updates={}; self._checking=False
-        self._setup_log=[]; self._setup_progress=-1.0; self._setup_bundle=''; self._setup_steps={}; self._batches={'Download':[],'Convert':[]}; self._lists=[]
+        self._setup_log=[]; self._setup_progress=-1.0; self._setup_bundle=''; self._setup_steps={}; self._batches={'Download':[],'Convert':[]}; self._lists=[]; self._players=[]
         self._reduce=reduce_motion()
         self.changed.connect(self.toolsChanged); self.previewChanged.connect(self.toolsChanged)
         self._resolve()
@@ -391,6 +393,49 @@ class Controller(QObject):
             self._batches['Download']=[self.manager.add('Download',n,pl,profile)['id'] for n,pl in jobs]
             self.publish(); self.message(f'{len(jobs)} playlist{"s" if len(jobs)>1 else ""} added to the queue.','success'); return True
         except Exception as e: self.message(str(e),'error'); return False
+    # ---- music player -----------------------------------------------------
+    def _known(self):
+        try: return dict(json.loads(self.settings.get('player/known','{}')))
+        except (ValueError,TypeError): return {}
+    @Property('QVariantList',notify=playersChanged)
+    def players(self):
+        known=self._known()
+        return sorted(({**d,'known':bool(d['id']) and d['id'] in known} for d in self._players),key=lambda d:not d['known'])
+    @Property('QVariantMap',notify=playersChanged)
+    def playerOptions(self):
+        o={k:self.settings.get('player/'+k,v) for k,v in PLAYER_DEFAULTS.items()}
+        return {'auto':o['auto']=='true','plain':o['plain']=='true','style':o['style']}
+    @Slot()
+    def refreshPlayers(self):
+        try: self._players=device.drives()
+        except Exception as e: self._players=[]; self.message('Could not list the drives: '+str(e),'error')
+        self.playersChanged.emit()
+    @Slot(str,'QVariant')
+    def setPlayerOption(self,name,value):
+        if name in PLAYER_DEFAULTS:
+            self.settings.set('player/'+name,value if name=='style' else 'true' if value else 'false'); self.playersChanged.emit()
+    @Slot(str)
+    def sendToPlayer(self,path): self._send(next((d for d in self._players if d['path']==path),None))
+    def _send(self,drive):
+        if not drive or not Path(drive['path']).is_dir(): self.message('That player is no longer plugged in.','error'); return
+        if any(j['kind']=='Send' and j['status'] not in FINAL for j in self.manager.jobs): return
+        o=self.playerOptions
+        payload=dict(library=self.settings.folder,device=drive['path'],id=drive['id'],label=drive['label'],plain=o['plain'],style=o['style'])
+        self.manager.add('Send','To '+drive['label'],payload,'Music player'+(' · plain names' if o['plain'] else ''))
+        self.publish(); self.message('Sending your music to '+drive['label']+'.','success')
+    def _after(self,finished):
+        """A good send makes the drive a known player; downloads that brought new files go to a known player plugged in."""
+        for job in finished:
+            if job['kind']=='Send' and job['status']=='Completed' and job['payload'].get('id'):
+                known=self._known()
+                if job['payload']['id'] not in known:
+                    known[job['payload']['id']]=job['payload']['label']; self.settings.set('player/known',json.dumps(known)); self.playersChanged.emit()
+        fresh=any(j['kind']=='Download' and j['status']=='Completed' and j.get('output') for j in finished)
+        pending=any(j['kind']=='Download' and j['status'] not in FINAL for j in self.manager.jobs)
+        if fresh and not pending and self.playerOptions['auto']:
+            self.refreshPlayers()
+            drive=next((d for d in self.players if d['known']),None)
+            if drive: self._send(drive)
     @Slot(str)
     def cancel(self,ident):
         job=self.manager.cancel(ident)
@@ -550,5 +595,5 @@ class Controller(QObject):
                 self._setup_log=(self._setup_log+(value or ['Finished.']))[-60:]; self.setupChanged.emit()
         changed,finished=self.manager.tick(self.tools,self._busy)
         for job in finished: self.history.save(job)
-        if finished: self.historyChanged.emit()
+        if finished: self.historyChanged.emit(); self._after(finished)
         if changed: self.publish()

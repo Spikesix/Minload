@@ -44,6 +44,52 @@ Item {
             }
 
             StationPanel {
+                id: player
+                Layout.fillWidth: true
+                title: "Music player"; stop: "passed"; open: true
+                summary: "Copies your downloaded songs to a player plugged in over USB."
+                readonly property var options: backend.playerOptions
+                Component.onCompleted: backend.refreshPlayers()
+                Repeater {
+                    model: backend.players
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true; spacing: 12
+                        Icon { name: "folder"; size: 18; color: modelData.known ? Theme.petrolHi : Theme.ink2 }
+                        Txt { text: modelData.label; font.weight: Font.DemiBold }
+                        Txt { Layout.fillWidth: true; tone: 3; font.pixelSize: Theme.tSmall; text: modelData.path; wrapMode: Text.NoWrap; elide: Text.ElideMiddle }
+                        Tag { visible: modelData.known; tone: "petrol"; text: "Known player" }
+                        Btn { text: "Send"; iconName: "download"; kind: modelData.known ? "primary" : "secondary"; enabled: !!backend.folder; onClicked: backend.sendToPlayer(modelData.path) }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 12
+                    Txt { Layout.fillWidth: true; tone: 2; font.pixelSize: Theme.tSmall; text: backend.players.length ? "Songs already on the player are left as they are; nothing on it is ever deleted. A first send makes it a known player." : "No removable drive found. Plug the player in (as a USB drive, not a phone in MTP mode), then refresh." }
+                    Btn { text: "Refresh"; iconName: "retry"; compact: true; kind: "ghost"; onClicked: backend.refreshPlayers() }
+                }
+                Toggle {
+                    Layout.fillWidth: true; text: "Send new downloads automatically"
+                    note: "When downloads bring new songs and a known player is plugged in."
+                    checked: player.options.auto; onToggled: backend.setPlayerOption("auto", checked)
+                }
+                Toggle {
+                    Layout.fillWidth: true; text: "Plain file names on the player"
+                    note: "For players that cannot find songs whose names have accents or symbols: é becomes e, & becomes and, ? is left out. Your own files keep their names. Songs already sent under their full name stay too."
+                    checked: player.options.plain; onToggled: backend.setPlayerOption("plain", checked)
+                }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 12
+                    Txt { Layout.fillWidth: true; tone: 2; font.pixelSize: Theme.tSmall; text: "Paths in the player's playlists. Players made for Windows read Folder\\song; most others want Folder/song." }
+                    Segmented {
+                        Layout.preferredWidth: 260
+                        options: [{ label: "Folder\\song" }, { label: "Folder/song" }]
+                        current: player.options.style === "slash" ? 1 : 0
+                        onPicked: function(i) { backend.setPlayerOption("style", i === 1 ? "slash" : "backslash") }
+                    }
+                }
+            }
+
+            StationPanel {
                 Layout.fillWidth: true
                 title: "Portable data"; stop: "passed"; open: true
                 summary: "Settings, history and caches live beside Minload."

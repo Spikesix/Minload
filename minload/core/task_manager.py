@@ -1,7 +1,7 @@
 """One active job at a time; GUI receives events and never blocks on a child."""
 import os, threading, queue, uuid, tempfile, shutil, time
 from pathlib import Path
-from . import downloader, converter
+from . import downloader, converter, device
 from .process_manager import ProcessManager, Cancelled
 from .metadata import friendly
 
@@ -107,6 +107,12 @@ class TaskManager:
                         runner.run(downloader.command(tools,**retry),on_line)
                 missed=f" · {state['errors']} could not be saved" if state['errors'] else ''
                 emit(status='Completed',progress=100,detail=((f'{len(outputs)} file saved' if len(outputs)==1 else f'{len(outputs)} files saved') if outputs else 'Nothing new: already in this folder')+missed,output=outputs[-1] if outputs else '',speed='',eta='',stage='Saved' if outputs else 'Already in this folder')
+            elif job['kind']=='Send':
+                emit(status='Copying',progress=-1,stage='Comparing with the player')
+                def step(done,total,name): emit(progress=done*100/max(1,total),stage=f'Copying {done+1} of {total}',detail=name)
+                try: n=device.send(payload['library'],payload['device'],payload.get('plain',False),payload.get('style','backslash'),step,runner.cancelled)
+                except InterruptedError: raise Cancelled() from None
+                emit(status='Completed',progress=100,detail=f'{n} song{"s" if n!=1 else ""} copied' if n else 'The player was already up to date',output=str(Path(payload['device'])/device.MUSIC),stage='Saved')
             else:
                 target=converter.destination(payload['source'],payload['folder'],payload['fmt'])
                 adjust=payload.get('adjust') or {}
