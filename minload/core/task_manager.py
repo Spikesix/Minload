@@ -2,7 +2,7 @@
 import os, threading, queue, uuid, tempfile, shutil, time
 from pathlib import Path
 from contextlib import ExitStack
-from . import download_staging, downloader, converter
+from . import download_staging, downloader, converter, sources
 from .process_manager import ProcessManager, Cancelled
 from .metadata import friendly
 
@@ -63,9 +63,20 @@ class TaskManager:
             self.events.put((job['id'],kw))
         try:
             if job['kind']=='Download':
+                options = dict(payload)
+                links = options.pop('links', ())
+                playlist_root = options.pop('playlist_root', None)
+                options.pop('playlist_key', None)
                 folder = Path(payload['folder']).expanduser().resolve()
-                # Validate before creating a lock or staging directory.
-                downloader.command(tools, **payload)
+                if playlist_root:
+                    folder = sources.target_folder(playlist_root, payload['album'])
+                    options['folder'] = str(folder)
+                if links:
+                    options['batch'] = '-'
+                downloader.command(tools, **options)
+                if playlist_root:
+                    folder.mkdir(exist_ok=True)
+                    folder = sources.target_folder(playlist_root, payload['album'])
                 emit(stage='Waiting for the output folder')
                 resources.enter_context(download_staging.output_lock(folder, runner.cancelled))
                 archive = folder / downloader.archive_name(payload['kind'], payload['fmt'], payload['quality'])
@@ -89,7 +100,7 @@ class TaskManager:
                     return args
 
                 record_archive = False
-                args = prepare(payload)
+                args = prepare(options)
                 state={'part':0,'parts':1,'stage':'','skipped':0,'collisions':0,'errors':0}
                 def stage(text):
                     if text and text!=state['stage']: state['stage']=text; emit(stage=text)
@@ -111,6 +122,8 @@ class TaskManager:
                     if line.startswith('ERROR:'):
                         state['errors'] += 1
                     if 'title' in e:
+                        if links:
+                            state.update(part=0, parts=1)
                         if job['title']==payload.get('url') and e['title']: job['title']=e['title']; emit(title=e['title'])
                     elif 'file' in e:
                         receipt = e['file']
@@ -143,22 +156,49 @@ class TaskManager:
                             size=f"{e.get('done',0)/1048576:.1f} of {e['total']/1048576:.1f} MB"
                         p=e['progress']
                         overall=((state['part']-1)+p/100)/max(1,state['parts'])*100 if p>=0 else -1
-                        emit(status=e['phase'],progress=overall,partProgress=p,detail='  ·  '.join(x for x in (speed,eta) if x),speed=speed,eta=eta,size=size)
+                        position = ''
+                        if links:
+                            done = len(outputs) + state['skipped'] + state['collisions']
+                            position = f'{len(outputs)} of {len(links)} saved'
+                            if overall >= 0:
+                                overall = min(100, (100 * done + min(overall, 100)) / len(links))
+                        emit(status=e['phase'],progress=overall,partProgress=p,detail='  ·  '.join(x for x in (position,speed,eta) if x),speed=speed,eta=eta,size=size)
                     else:
                         text=downloader.stage_of(line)
                         if text and not state['part'] and downloader.stage_rank(text)>=downloader.stage_rank(state['stage']): stage(text)
                         emit(log=line)
                 emit(status='Starting',progress=-1,stage='Starting yt-dlp' if not payload.get('info_json') else 'Using the preview, starting yt-dlp')
-                try: runner.run(args,on_line)
-                except Cancelled: raise
-                except RuntimeError:
-                    if not payload.get('info_json') or outputs: raise
-                    # The saved preview may have expired (stream links are short-lived); read the link again once.
-                    retry=dict(payload); retry.pop('info_json',None); state.update(part=0,parts=1,stage='')
-                    emit(stage='Reading the link again',progress=-1,log='Saved preview was refused; reading the link again.')
-                    state.update(skipped=0, collisions=0, errors=0)
-                    runner.run(prepare(retry), on_line)
-                if state['errors']:
+                engine_error = None
+                try:
+                    runner.run(args, on_line, input_lines=links)
+                except RuntimeError as error:
+                    if links:
+                        engine_error = error
+                    elif not options.get('info_json') or outputs:
+                        raise
+                    else:
+                        # Saved preview URLs may have expired. Restart in fresh staging.
+                        retry = dict(options)
+                        retry.pop('info_json')
+                        state.update(part=0, parts=1, stage='', skipped=0, collisions=0, errors=0)
+                        emit(stage='Reading the link again', progress=-1, log='Saved preview was refused; reading the link again.')
+                        runner.run(prepare(retry), on_line)
+                if links:
+                    remaining = max(0, len(links) - len(outputs) - state['skipped'] - state['collisions'])
+                    if remaining or engine_error or state['errors'] or state['collisions']:
+                        parts = [f'{len(outputs)} saved']
+                        if state['skipped']:
+                            parts.append(f"{state['skipped']} already archived")
+                        if state['collisions']:
+                            parts.append(f"{state['collisions']} name conflict(s)")
+                        if remaining:
+                            parts.append(f'{remaining} could not be saved')
+                        if (engine_error or state['errors']) and not remaining:
+                            parts.append('The engine reported an error')
+                        emit(status='Failed', detail=' · '.join(parts), output=outputs[-1] if outputs else '',
+                             log=str(engine_error) if engine_error else 'The playlist did not finish cleanly.')
+                        return
+                elif state['errors']:
                     raise RuntimeError('yt-dlp reported a failed download or postprocessing step.')
                 if not outputs and not state['skipped']:
                     if state['collisions']:
@@ -166,6 +206,8 @@ class TaskManager:
                     raise RuntimeError('No completed download was produced.')
                 detail = (f'{len(outputs)} file{"s" if len(outputs) != 1 else ""} saved' if outputs
                           else 'Nothing new: already in this folder')
+                if links and outputs and state['skipped']:
+                    detail += f" · {state['skipped']} already archived"
                 if state['collisions']:
                     detail += f" · {state['collisions']} existing file(s) kept"
                 emit(status='Completed', progress=100, detail=detail, output=outputs[-1] if outputs else '',

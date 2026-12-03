@@ -49,7 +49,7 @@ Panel {
                 spacing: 0
                 Text {
                     Layout.alignment: Qt.AlignRight
-                    text: t.unknown ? "" : Math.floor(t.current.progress) + "%"
+                    text: !t.current || t.unknown ? "" : Math.floor(t.current.progress) + "%"
                     color: Theme.ink; font.family: Theme.sans; font.pixelSize: 24; font.weight: Font.Bold; font.features: { "tnum": 1 }
                 }
                 Text {
@@ -63,8 +63,8 @@ Panel {
         }
         Bar {
             Layout.fillWidth: true; implicitHeight: 10
-            value: t.waiting ? 0 : t.unknown ? -1 : t.current.progress
-            active: !t.waiting
+            value: !t.current || t.waiting ? 0 : t.unknown ? -1 : t.current.progress
+            active: !!t.current && !t.waiting
         }
         RowLayout {
             Layout.fillWidth: true; spacing: 12

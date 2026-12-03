@@ -16,9 +16,26 @@ Item {
     property string fmt: audio ? audioFormats[0].id : videoFormats[0].id
     property string quality: "Best"
     property var info: ({ count: 0, unique: 0, invalid: [] })
+    property var lists: []
+    property var batchIds: []
+    readonly property bool readingLists: backend.playlistReading
+    readonly property string destination: backend.folder
+    readonly property int nonemptyLists: lists.filter(function(l) { return l.count > 0 }).length
+    readonly property bool fromFile: lists.length > 0
+    readonly property var pickedLists: lists.filter(function(l) { return l.picked && l.count > 0 }).map(function(l) { return { key: l.key, name: l.name } })
     property int waited: 0
     Timer { interval: 1000; repeat: true; running: page.inspecting; onTriggered: page.waited++ }
     onInspectingChanged: waited = 0
+    onFmtChanged: archiveTimer.restart()
+    onAudioChanged: archiveTimer.restart()
+    onQualityChanged: archiveTimer.restart()
+    onDestinationChanged: archiveTimer.restart()
+    Timer {
+        id: archiveTimer
+        interval: 180
+        onTriggered: backend.requestPlaylistStatus(page.lists.map(function(l) { return { key: l.key, name: l.name } }),
+                                                   page.destination, page.audio ? "Audio" : "Video", page.fmt, page.quality)
+    }
 
     readonly property var videoFormats: [
         { id: "mp4", note: "plays anywhere" }, { id: "mkv", note: "keeps all tracks" }, { id: "webm", note: "open format" } ]
@@ -36,12 +53,12 @@ Item {
     readonly property bool coverFits: ["wav", "webm"].indexOf(fmt) < 0
     readonly property var audioQualities: fixedAudioQuality ? ["Best"] : ["Best", "320", "256", "192", "128"]
 
-    readonly property bool hasLinks: info.count > 0 && info.invalid.length === 0
+    readonly property bool hasLinks: fromFile || info.count > 0 && info.invalid.length === 0
     readonly property bool previewed: !!backend.preview.title
     readonly property bool inspecting: backend.inspectingRemote
     readonly property bool failed: !!backend.remoteError && !skip
-    readonly property bool ready: (previewed || skip) && !inspecting
-    readonly property var batchIds: queuedText.length > 0 && queuedText === links.text ? (backend.batches["Download"] || []) : []
+    readonly property bool ready: !readingLists && (fromFile ? pickedLists.length > 0 : (previewed || skip) && !inspecting)
+    readonly property bool queuedThis: !fromFile && queuedText.length > 0 && queuedText === links.text
     readonly property var batchJobs: backend.jobs.filter(function(j) { return batchIds.indexOf(j.id) >= 0 })
     readonly property var finals: ["Completed", "Failed", "Cancelled"]
     readonly property bool batchActive: batchJobs.some(function(j) { return finals.indexOf(j.status) < 0 })
@@ -61,19 +78,61 @@ Item {
 
     readonly property var stops: [
         hasLinks ? "passed" : "current",
-        !hasLinks ? "ahead" : failed ? "failed" : previewed ? "passed" : skip ? "warn" : "current",
+        !hasLinks ? "ahead" : fromFile ? (ready ? "passed" : "current") : failed ? "failed" : previewed ? "passed" : skip ? "warn" : "current",
         adjust.stop,
-        !hasLinks || !ready ? "ahead" : batchIds.length ? "passed" : "current",
+        !hasLinks || !ready ? "ahead" : queuedThis ? "passed" : "current",
         !batchIds.length ? "ahead" : batchActive ? "working" : "passed",
-        !batchDone ? "ahead" : batchSaved === 0 ? (batchCancelled === batchJobs.length ? "warn" : "failed") : "current"
+        !batchDone ? "ahead" : batchSaved === 0 ? (batchCancelled === batchJobs.length || lastOutput ? "warn" : "failed") : "current"
     ]
     function folderName(p) { var parts = String(p).split(/[\\/]/).filter(function(x) { return x.length }); return parts.length ? parts[parts.length - 1] : p }
     function fileName(p) { return folderName(p) }
-    function reset() { links.text = ""; queuedText = ""; skip = false; adjust.reset(); backend.clearRemote(); links.forceActiveFocus() }
-    function preview() { if (hasLinks && !inspecting) { skip = false; backend.inspectRemote(links.text, playlist.checked) } }
+    function reset() {
+        backend.clearPlaylists()
+        if (!batchActive) batchIds = []
+        links.text = ""; queuedText = ""; skip = false; adjust.reset(); backend.clearRemote(); links.forceActiveFocus()
+    }
+    function preview() {
+        if (fromFile || readingLists) return
+        if (/^https?:\/\/([a-z0-9-]+\.)*youtube\.com\/watch_videos\?/i.test(links.text.trim())) loadLists([links.text.trim()])
+        else if (hasLinks && !inspecting) { skip = false; backend.inspectRemote(links.text, playlist.checked) }
+    }
     function scrollTo(item) {
         if (!item) return
         glide.stop(); glide.to = Math.max(0, Math.min(item.y - 12, flick.contentHeight - flick.height)); glide.start()
+    }
+    function loadLists(inputs) { backend.loadPlaylists(inputs) }
+    function syncLists() {
+        var found = backend.playlists
+        if (!found.length) { lists = []; return }
+        var first = !lists.length
+        var previous = {}
+        lists.forEach(function(l) { previous[l.key] = l })
+        lists = found.map(function(l) {
+            var prior = previous[l.key]
+            return Object.assign({}, l, { name: prior ? prior.name : l.name,
+                                          picked: prior ? prior.picked : found.length === 1 && l.count > 0 })
+        })
+        if (first) {
+            if (!audio) { audio = true; fmt = audioFormats[0].id; quality = "Best" }
+            queuedText = ""; skip = false; backend.clearRemote(); scrollTo(inspectPanel)
+        }
+        archiveTimer.restart()
+    }
+    function archiveLabel(row) {
+        if (row.count === 0) return "No supported tracks"
+        if (row.search) return "YouTube Music search"
+        var st = backend.playlistStatuses[row.key]
+        if (!st) return "Checking archive…"
+        if (!st.available) return "Archive comparison unavailable"
+        var text = st.archived + " archived  ·  " + st.new + " unrecorded"
+        if (st.outside) text += "  ·  " + st.outside + " outside this list"
+        if (st.unknown) text += "  ·  " + st.unknown + " other links"
+        return text
+    }
+    function setList(i, key, value) {
+        var next = lists.slice()
+        next[i] = Object.assign({}, next[i]); next[i][key] = value; lists = next
+        if (key === "name") archiveTimer.restart()
     }
     function start() {
         if (!adjust.valid) { adjust.expanded = true; scrollTo(adjust); return }
@@ -81,15 +140,25 @@ Item {
         if (extras.metadata) options.metadata = true
         if (extras.cover && coverFits) options.cover = true
         if (extras.coverFile) options.coverFile = true
+        if (fromFile) {
+            if (backend.downloadPlaylists(pickedLists, backend.folder, audio ? "Audio" : "Video", fmt, quality, dedupe.checked, options)) {
+                links.text = ""; queuedText = ""; backend.clearPlaylists()
+                batchIds = backend.batches["Download"] || []
+                shell.revealActivity()
+            }
+            return
+        }
         if (backend.download(links.text, backend.folder, audio ? "Audio" : "Video", fmt, quality, playlist.checked, dedupe.checked, options)) {
-            queuedText = links.text; shell.revealActivity()
+            queuedText = links.text; batchIds = backend.batches["Download"] || []; shell.revealActivity()
         }
     }
     function focusLinks() { links.forceActiveFocus() }
-    function load(source, kindAudio) { links.text = source; audio = kindAudio; skip = false; backend.clearRemote(); links.forceActiveFocus() }
+    function load(source, kindAudio) { backend.clearPlaylists(); links.text = source; audio = kindAudio; skip = false; backend.clearRemote(); links.forceActiveFocus() }
 
     Connections {
         target: backend
+        function onPlaylistsChanged() { page.syncLists() }
+        function onDownloadArchivesChanged() { if (page.fromFile) archiveTimer.restart() }
         function onPreviewChanged() { if (page.previewed && !backend.preview.playlist && backend.preview.video === false) page.audio = true }
     }
 
@@ -104,12 +173,12 @@ Item {
                 labels: ["Source", "Inspect", "Adjust", "Output", "Queue", "Saved"]
                 states: page.stops
                 details: [
-                    page.info.count === 0 ? "Paste a link" : page.info.invalid.length ? "Line " + page.info.invalid[0] + " is not a link" : page.info.unique + (page.info.unique === 1 ? " link" : " links"),
-                    page.inspecting ? (backend.inspectStage || "Reading the source") + "…" : page.failed ? "Could not read it" : page.previewed ? (backend.preview.duration || "") : page.skip ? "Skipped" : page.hasLinks ? "Ready to preview" : "",
+                    page.fromFile ? page.lists.length + (page.lists.length === 1 ? " playlist" : " playlists") : page.info.count === 0 ? "Paste a link" : page.info.invalid.length ? "Line " + page.info.invalid[0] + " is not a link" : page.info.unique + (page.info.unique === 1 ? " link" : " links"),
+                    page.fromFile ? page.pickedLists.length + " selected" : page.inspecting ? (backend.inspectStage || "Reading the source") + "…" : page.failed ? "Could not read it" : page.previewed ? (backend.preview.duration || "") : page.skip ? "Skipped" : page.hasLinks ? "Ready to preview" : "",
                     page.ready && page.hasLinks ? adjust.routeText : "",
                     page.ready && page.hasLinks ? (page.audio ? "Audio" : "Video") + " · " + page.fmt.toUpperCase() + (page.quality !== "Best" ? " · " + page.quality : "") : "",
                     page.batchActive ? Math.round(page.batchProgress) + "% · " + page.batchJobs.length + (page.batchJobs.length === 1 ? " job" : " jobs") : page.batchIds.length ? (page.batchSaved === page.batchJobs.length ? "Done" : page.batchCancelled > 0 && page.batchSaved + page.batchCancelled === page.batchJobs.length ? "Stopped" : (page.batchJobs.length - page.batchSaved - page.batchCancelled) + " failed") : "",
-                    page.batchDone ? (page.batchSaved === page.batchJobs.length ? "In " + page.folderName(backend.folder) : page.batchCancelled === page.batchJobs.length ? "Cancelled" : page.batchSaved + " of " + page.batchJobs.length + " saved") : ""
+                    page.batchDone ? (page.batchSaved === page.batchJobs.length ? "In " + page.folderName(backend.folder) : page.batchCancelled === page.batchJobs.length ? "Cancelled" : page.lastOutput && page.batchSaved === 0 ? "Some files saved" : page.batchSaved + " of " + page.batchJobs.length + " completed") : ""
                 ]
                 train: page.batchActive ? page.batchProgress : -1
                 onStationClicked: function(i) {
@@ -156,8 +225,20 @@ Item {
                     id: sourcePanel
                     Layout.fillWidth: true
                     title: "Source"; stop: page.stops[0]; open: true
-                    summary: page.info.count > 1 ? "Every link is queued; the first one is previewed." : "One link per line. Playlists and channels work too."
+                    summary: page.fromFile ? "Each ticked playlist goes to its own folder." : page.info.count > 1 ? "Every link is queued; the first one is previewed." : "One link per line. Playlists and channels work too, or drop a NewPipe backup or playlist export."
+                    RowLayout {
+                        visible: page.fromFile || page.readingLists
+                        Layout.fillWidth: true; spacing: 12
+                        Icon { name: "playlist"; size: 20; color: Theme.ink2 }
+                        Text {
+                            Layout.fillWidth: true; elide: Text.ElideMiddle
+                            text: page.readingLists ? "Reading playlists…" : page.lists.length + (page.lists.length === 1 ? " playlist" : " playlists")
+                            color: Theme.ink; font.family: Theme.sans; font.pixelSize: Theme.tBody; font.weight: Font.DemiBold
+                        }
+                        Btn { text: "Clear"; iconName: "x"; compact: true; kind: "ghost"; onClicked: page.reset() }
+                    }
                     Rectangle {
+                        visible: !page.fromFile
                         Layout.fillWidth: true; Layout.preferredHeight: 118
                         radius: Theme.radius; color: Theme.inset
                         border.width: links.activeFocus ? 2 : 1
@@ -178,7 +259,7 @@ Item {
                                 leftPadding: 12; topPadding: 12; rightPadding: 8
                                 background: null
                                 Accessible.name: "Media links, one per line"
-                                onTextChanged: { page.info = backend.validateLinks(text); page.skip = false; adjust.reset(); backend.clearRemote() }
+                                onTextChanged: { if (!page.batchActive) page.batchIds = []; page.queuedText = ""; page.info = backend.validateLinks(text); page.skip = false; adjust.reset(); backend.clearRemote() }
                                 Keys.onPressed: function(e) {
                                     if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && (e.modifiers & Qt.ControlModifier)) {
                                         e.accepted = true
@@ -195,16 +276,18 @@ Item {
                         }
                     }
                     Txt {
-                        visible: page.info.invalid.length > 0
+                        visible: !page.fromFile && page.info.invalid.length > 0
                         Layout.fillWidth: true
                         color: Theme.scarlet; font.pixelSize: Theme.tSmall
                         text: "Line " + page.info.invalid.join(", ") + (page.info.invalid.length === 1 ? " is" : " are") + " not an http(s) link. Fix or remove it to continue."
                     }
                     RowLayout {
+                        visible: !page.fromFile
                         Layout.fillWidth: true; spacing: 10
                         Toggle { id: playlist; text: "Include the whole playlist"; note: "When a link sits inside a playlist, queue every item."; Layout.fillWidth: true; onToggled: { page.skip = false; backend.clearRemote() } }
-                        Btn { text: "Skip preview"; kind: "ghost"; visible: page.hasLinks && !page.ready && !page.inspecting && !page.failed; enabled: backend.readyDownload; onClicked: { page.skip = true; page.scrollTo(outputPanel) } }
+                        Btn { text: "Skip preview"; kind: "ghost"; visible: page.hasLinks && !page.fromFile && !page.ready && !page.inspecting && !page.failed; enabled: backend.readyDownload; onClicked: { page.skip = true; page.scrollTo(outputPanel) } }
                         Btn {
+                            visible: !page.fromFile
                             text: page.inspecting ? "Reading…" : page.previewed ? "Preview again" : "Preview"
                             busy: page.inspecting
                             iconName: "preview"; kind: page.previewed || page.skip || page.failed ? "secondary" : "primary"
@@ -212,15 +295,20 @@ Item {
                             onClicked: page.preview()
                         }
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Btn { text: page.fromFile ? "Add files…" : "Playlist files…"; iconName: "playlist"; kind: "ghost"; enabled: !page.readingLists; onClicked: page.shell.choosePlaylists() }
+                        Btn { text: "Takeout folder…"; iconName: "folder"; kind: "ghost"; enabled: !page.readingLists; onClicked: page.shell.choosePlaylistFolder() }
+                    }
                 }
 
                 StationPanel {
                     id: inspectPanel
                     Layout.fillWidth: true
                     title: "Inspect"; stop: page.stops[1]
-                    open: page.hasLinks && (page.inspecting || page.previewed || page.failed || page.skip)
+                    open: page.fromFile || page.hasLinks && (page.inspecting || page.previewed || page.failed || page.skip)
                     hint: page.hasLinks ? "Preview the first link to check title, length and quality." : "Unlocks when a link is in place."
-                    summary: page.inspecting ? "yt-dlp is reading the link." : page.previewed ? (page.info.unique > 1 ? "First of " + page.info.unique + " links." : backend.preview.site ? "From " + backend.preview.site : "") : ""
+                    summary: page.fromFile ? "Select playlists and edit their folder names." : page.inspecting ? "yt-dlp is reading the link." : page.previewed ? (page.info.unique > 1 ? "First of " + page.info.unique + " links." : backend.preview.site ? "From " + backend.preview.site : "") : ""
 
                     // live status while the engine works: what it is doing, for how long, and a way out if it drags
                     RowLayout {
@@ -270,6 +358,60 @@ Item {
                         Icon { name: "info"; color: Theme.amber; size: 18 }
                         Txt { Layout.fillWidth: true; tone: 2; text: "Preview skipped. yt-dlp resolves the link when the download starts, so quality choices are not checked against the source." }
                         Btn { text: "Preview instead"; compact: true; onClicked: page.preview() }
+                    }
+                    // playlists from a file or share link: tick, and rename (the name is the folder, so keep it to update later)
+                    ColumnLayout {
+                        visible: page.fromFile
+                        Layout.fillWidth: true; spacing: 6
+                        Check {
+                            visible: page.lists.length > 1
+                            text: "All playlists"
+                            enabled: page.nonemptyLists > 0
+                            checked: page.nonemptyLists > 0 && page.pickedLists.length === page.nonemptyLists
+                            onClicked: { var all = checked; page.lists = page.lists.map(function(l) { return Object.assign({}, l, { picked: all && l.count > 0 }) }) }
+                        }
+                        Repeater {
+                            model: page.lists.length
+                            delegate: RowLayout {
+                                id: playlistRow
+                                required property int index
+                                readonly property var playlist: page.lists[index]
+                                Layout.fillWidth: true; spacing: 12
+                                Check {
+                                    objectName: "playlistPick" + index
+                                    Layout.alignment: Qt.AlignTop; Layout.topMargin: 5
+                                    Layout.minimumWidth: 26; Layout.minimumHeight: 28
+                                    enabled: playlistRow.playlist.count > 0; checked: playlistRow.playlist.picked
+                                    onClicked: page.setList(index, "picked", checked)
+                                    Accessible.name: "Download " + playlistRow.playlist.name
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 2
+                                    Field {
+                                        objectName: "playlistFolder" + index
+                                        text: playlistRow.playlist.name; Layout.fillWidth: true
+                                        Accessible.name: "Folder and album name"
+                                        onEditingFinished: {
+                                            var name = text.trim()
+                                            if (!name.length) text = Qt.binding(function() { return playlistRow.playlist.name })
+                                            else if (name !== playlistRow.playlist.name) page.setList(index, "name", name)
+                                        }
+                                    }
+                                    Txt { text: playlistRow.playlist.source; Layout.fillWidth: true; tone: 3; wrapMode: Text.NoWrap; elide: Text.ElideLeft; font.pixelSize: Theme.tMeta }
+                                    Txt { text: page.archiveLabel(playlistRow.playlist); Layout.fillWidth: true; tone: 3; font.pixelSize: Theme.tMeta }
+                                }
+                                Text {
+                                    Layout.alignment: Qt.AlignTop; Layout.topMargin: 10
+                                    text: playlistRow.playlist.count + (playlistRow.playlist.count === 1 ? " track" : " tracks")
+                                    color: Theme.ink3; font.family: Theme.sans; font.pixelSize: Theme.tMeta
+                                }
+                            }
+                        }
+                        Txt {
+                            visible: page.lists.some(function(l) { return l.search })
+                            Layout.fillWidth: true; tone: 3; font.pixelSize: Theme.tSmall
+                            text: "This export only names the songs, so each one is searched on YouTube Music and the first result is used. Matches may be wrong."
+                        }
                     }
                     // the preview itself
                     RowLayout {
@@ -337,7 +479,7 @@ Item {
                     id: adjust
                     Layout.fillWidth: true
                     unlocked: page.hasLinks && page.ready
-                    audio: page.audio; fmt: page.fmt; playlist: playlist.checked
+                    audio: page.audio; fmt: page.fmt; playlist: !page.fromFile && playlist.checked
                     seconds: page.previewed && !backend.preview.playlist ? (backend.preview.seconds || 0) : 0
                 }
 
@@ -424,13 +566,13 @@ Item {
                         Txt {
                             Layout.fillWidth: true; tone: 2; font.pixelSize: Theme.tSmall
                             text: (page.audio ? "Audio as " : "Video as ") + page.fmt.toUpperCase() + (page.quality === "Best" ? ", best available" : page.audio ? ", " + page.quality + " kbps" : ", up to " + page.quality)
-                                + " → " + page.folderName(backend.folder) + (page.info.unique > 1 ? "  ·  " + page.info.unique + " links" : "")
+                                + " → " + page.folderName(backend.folder) + (page.fromFile ? "  ·  " + page.pickedLists.length + (page.pickedLists.length === 1 ? " playlist" : " playlists") : page.info.unique > 1 ? "  ·  " + page.info.unique + " links" : "")
                         }
                         Btn {
                             objectName: "downloadAction"
-                            kind: page.batchIds.length ? "secondary" : "primary"; iconName: page.batchIds.length ? "retry" : "download"
+                            kind: page.queuedThis ? "secondary" : "primary"; iconName: page.queuedThis ? "retry" : "download"
                             implicitHeight: 44
-                            text: page.batchIds.length ? "Queue again" : (page.info.unique > 1 ? "Download " + page.info.unique + " " : "Download ") + (page.audio ? (page.info.unique > 1 ? "audio files" : "audio") : page.info.unique > 1 ? "videos" : "video")
+                            text: page.queuedThis ? "Queue again" : page.fromFile ? (page.batchActive ? "Queue " : "Download ") + page.pickedLists.length + (page.pickedLists.length === 1 ? " playlist" : " playlists") : (page.info.unique > 1 ? "Download " + page.info.unique + " " : "Download ") + (page.audio ? (page.info.unique > 1 ? "audio files" : "audio") : page.info.unique > 1 ? "videos" : "video")
                             enabled: page.hasLinks && page.ready && backend.readyDownload && !backend.installing && adjust.valid
                             onClicked: page.start()
                         }

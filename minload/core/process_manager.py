@@ -41,8 +41,16 @@ class ProcessManager:
         except ProcessLookupError:
             pass
 
-    def run(self, args, on_line):
-        options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    @staticmethod
+    def _write_input(stream, lines):
+        try:
+            with stream:
+                stream.writelines(line + '\n' for line in lines)
+        except (BrokenPipeError, OSError):
+            pass  # The engine exited or was cancelled before it consumed the whole list.
+
+    def run(self, args, on_line, input_lines=()):
+        options = dict(stdin=subprocess.PIPE if input_lines else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        text=True, encoding='utf-8', errors='replace', bufsize=1)
         with self.lock:
             if self.cancelled.is_set():
@@ -59,7 +67,11 @@ class ProcessManager:
             else:
                 self.process = subprocess.Popen(args, start_new_session=True, **options)
             process = self.process
+        writer = None
         try:
+            if input_lines:
+                writer = threading.Thread(target=self._write_input, args=(process.stdin, input_lines), daemon=True)
+                writer.start()
             with process.stdout:
                 for line in process.stdout:
                     on_line(line.rstrip('\r\n'))
@@ -79,3 +91,5 @@ class ProcessManager:
             elif process.poll() is None:
                 self._terminate_group(process)
             process.wait()
+            if writer is not None:
+                writer.join()

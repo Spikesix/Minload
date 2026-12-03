@@ -16,7 +16,8 @@ Panel {
     signal another()
     signal showActivity()
     readonly property bool allGood: saved === total && total > 0
-    readonly property bool noneSaved: saved === 0 && !stopped
+    readonly property bool partial: saved === 0 && !stopped && output.length > 0
+    readonly property bool noneSaved: saved === 0 && !stopped && !partial
     borderColor: stopped ? Theme.amberLine : noneSaved ? Theme.scarletLine : allGood ? Theme.petrolLine : Theme.amberLine
     tint: stopped ? "#10e8b65a" : noneSaved ? "#1af07468" : allGood ? "#1433b8c9" : "#14e8b65a"
     padding: 18
@@ -38,6 +39,7 @@ Panel {
                 text: a.stopped ? (a.output ? "Stopped. What arrived before the stop is saved" : a.total === 1 ? "Cancelled before it arrived" : "All " + a.total + " jobs were cancelled")
                     : a.noneSaved ? (a.total === 1 ? "That job did not arrive" : "None of the " + a.total + " jobs arrived")
                     : a.allGood ? (a.total === 1 ? "Saved to " + a.base(a.folder) : a.total + " files saved to " + a.base(a.folder))
+                    : a.partial ? "Some files were saved. See Activity for details"
                     : a.saved + " of " + a.total + " saved to " + a.base(a.folder)
                 color: Theme.ink; font.family: Theme.sans; font.pixelSize: Theme.tTitle; font.weight: Font.DemiBold; elide: Text.ElideRight
             }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 26.4.0 Beta
+
+- Use the playlist title as an album fallback for audio with metadata enabled, when the track has no album or series.
+- Import NewPipe backups, Takeout CSV, LastWave CSV or M3U, and YouTube share links. Choose playlists and their output folders while another download runs.
+- Compare YouTube tracks with the selected format and quality's download archive. Batch downloads continue past unavailable entries and report failures and name conflicts separately.
+- Show progress across the whole imported playlist and show saved files in the result even when a later track fails.
+- Keep playlist selection and folder edits usable by keyboard, including at the minimum window size.
+- Preserve settings, history and saved media during installer upgrades. Direct upgrades from 26.3.0 still remove only obsolete DLLs verified against the original package.
+- Album fallback, playlist import and queue improvements are based on contributions by SKOHscripts in [PR #1](https://github.com/Spikesix/Minload/pull/1), [PR #2](https://github.com/Spikesix/Minload/pull/2) and [PR #6](https://github.com/Spikesix/Minload/pull/6).
+
 ## 26.3.1
 
 - Downloads finish in a private work folder before Minload publishes the media and records it in the download archive. Interrupted jobs can be retried without adopting partial output.

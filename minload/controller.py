@@ -3,7 +3,7 @@ import os, platform, queue, re, subprocess, sys, threading
 from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Slot, Property, QTimer, QStandardPaths, QUrl, QAbstractListModel, QModelIndex, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from .core import downloader, converter, dependencies, metadata
+from .core import downloader, converter, dependencies, metadata, sources
 from .core.task_manager import TaskManager
 from .core.settings import Settings
 from .core.history import History
@@ -77,6 +77,9 @@ class JobModel(QAbstractListModel):
 class Controller(QObject):
     changed=Signal(); noticeChanged=Signal(); settingsChanged=Signal(); toolsChanged=Signal(); previewChanged=Signal(); historyChanged=Signal()
     versionsChanged=Signal(); updatesChanged=Signal(); setupChanged=Signal()
+    playlistsChanged = Signal()
+    playlistStatusChanged = Signal()
+    downloadArchivesChanged = Signal()
     def __init__(self):
         super().__init__(); self.settings=Settings(); self.manager=TaskManager(); self.model=JobModel(self)
         self.root=data_root(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)); self.root.mkdir(parents=True,exist_ok=True)
@@ -85,6 +88,13 @@ class Controller(QObject):
         self._preview={}; self._local=[]; self._running=set(); self._errors={'remote':'','local':''}; self._gen={'remote':0,'local':0}; self._inspection_workers=0
         self._versions={}; self._version_cache={}; self._updates={}; self._checking=False
         self._setup_log=[]; self._setup_progress=-1.0; self._setup_bundle=''; self._setup_steps={}; self._batches={'Download':[],'Convert':[]}
+        self._playlists = {}
+        self._playlist_generation = 0
+        self._playlist_reading = False
+        self._playlist_status = {}
+        self._playlist_status_generation = 0
+        self._playlist_status_pending = None
+        self._playlist_status_reading = False
         self._reduce=reduce_motion()
         self.changed.connect(self.toolsChanged); self.previewChanged.connect(self.toolsChanged)
         self._resolve()
@@ -339,7 +349,7 @@ class Controller(QObject):
                 payload=dict(url=url,folder=folder,kind=kind,fmt=fmt,quality=quality,playlist=playlist,dedupe=dedupe,adjust=adjust)
                 if fresh and self._preview.get('url')==url: payload['info_json']=info
                 ids.append(self.manager.add('Download',self._preview.get('title',url) if self._preview.get('url')==url else url,payload,profile)['id'])
-            self._batches['Download']=ids
+            self._queue_downloads(ids)
             self.publish(); self.message(f'{len(entries)} download{"s" if len(entries)>1 else ""} added to the queue.','success'); return True
         except Exception as e: self.message(str(e),'error'); return False
     @Slot('QVariantList',str,str,'QVariantMap',result=bool)
@@ -359,6 +369,127 @@ class Controller(QObject):
             self._batches['Convert']=ids
             self.publish(); self.message(f'{len(files)} conversion{"s" if len(files)>1 else ""} added to the queue.','success'); return True
         except Exception as e: self.message(str(e),'error'); return False
+    def _queue_downloads(self, ids):
+        previous = set(self._batches['Download'])
+        active = any(job['id'] in previous and job['status'] not in FINAL for job in self.manager.jobs)
+        kept = self._batches['Download'] if active else []
+        self._batches['Download'] = [*kept, *ids]
+
+    @Property('QVariantList', notify=playlistsChanged)
+    def playlists(self):
+        return [{'key': item.key, 'name': item.name, 'source': item.source,
+                 'count': len(item.urls), 'search': item.search} for item in self._playlists.values()]
+
+    @Property(bool, notify=playlistsChanged)
+    def playlistReading(self):
+        return self._playlist_reading
+
+    @Property('QVariantMap', notify=playlistStatusChanged)
+    def playlistStatuses(self):
+        return self._playlist_status
+
+    @Slot('QVariantList', result=bool)
+    def loadPlaylists(self, entries):
+        if self._playlist_reading:
+            self.message('The previous playlist import is still finishing.')
+            return False
+        paths = []
+        for value in dict.fromkeys(map(str, entries)):
+            url = QUrl(value)
+            paths.append(url.toLocalFile() if url.isLocalFile() else value)
+        if not paths:
+            return False
+        self._playlist_generation += 1
+        generation = self._playlist_generation
+        self._playlist_reading = True
+        self.playlistsChanged.emit()
+
+        def read():
+            try:
+                result, errors = sources.load(paths)
+            except Exception:
+                result, errors = [], ['The playlist import could not be read.']
+            self.dep_events.put(('playlists', (generation, result, errors)))
+
+        threading.Thread(target=read, daemon=True).start()
+        return True
+
+    @Slot()
+    def clearPlaylists(self):
+        self._playlist_generation += 1
+        self._playlists = {}
+        self._playlist_status_generation += 1
+        self._playlist_status_pending = None
+        self._playlist_status = {}
+        self.playlistsChanged.emit()
+        self.playlistStatusChanged.emit()
+
+    @Slot('QVariantList', str, str, str, str)
+    def requestPlaylistStatus(self, rows, folder, kind, fmt, quality):
+        items = [(self._playlists[row['key']], row['name']) for row in rows if row['key'] in self._playlists]
+        self._playlist_status_generation += 1
+        self._playlist_status_pending = (self._playlist_status_generation, items, folder,
+                                         downloader.archive_name(kind, fmt, quality)) if items else None
+        self._playlist_status = {}
+        self.playlistStatusChanged.emit()
+        self._startPlaylistStatusRead()
+
+    def _startPlaylistStatusRead(self):
+        if self._playlist_status_reading or self._playlist_status_pending is None:
+            return
+        generation, items, root, archive = self._playlist_status_pending
+        self._playlist_status_pending = None
+        self._playlist_status_reading = True
+
+        def read():
+            results = {}
+            for playlist, name in items:
+                try:
+                    folder = sources.target_folder(root, name)
+                    results[playlist.key] = sources.status(folder, playlist, archive)
+                except (OSError, ValueError):
+                    results[playlist.key] = {'available': False}
+            self.dep_events.put(('playlist-status', (generation, results)))
+
+        threading.Thread(target=read, daemon=True).start()
+
+    @Slot('QVariantList', str, str, str, str, bool, 'QVariantMap', result=bool)
+    def downloadPlaylists(self, picks, folder, kind, fmt, quality, dedupe, adjust):
+        try:
+            if self._busy or not self.readyDownload:
+                raise ValueError('Set up yt-dlp, FFmpeg and FFprobe in Engines first.')
+            if not picks:
+                raise ValueError('Tick at least one playlist with tracks.')
+            if not folder:
+                raise ValueError('Choose an output folder.')
+            adjust = {k: v for k, v in dict(adjust or {}).items() if v not in (None, '', False, 0)}
+            downloader.clean(adjust, kind)
+            occupied = {str(job['payload']['folder']).casefold(): job['payload']['playlist_key']
+                        for job in self.manager.jobs
+                        if job['status'] not in FINAL and job['payload'].get('playlist_key')}
+            planned = {}
+            for pick in picks:
+                item = self._playlists[pick['key']]
+                if not item.urls:
+                    raise ValueError(f'{item.name} has no supported tracks.')
+                name = sources.label(str(pick.get('name') or '').strip() or item.name)
+                target = str(Path(folder) / sources.folder_name(name))
+                key = target.casefold()
+                if key in planned or key in occupied and occupied[key] != item.key:
+                    raise ValueError(f'Two playlists would use {sources.folder_name(name)}. Rename one before queueing.')
+                planned[key] = (name, dict(url='', folder=target, kind=kind, fmt=fmt, quality=quality,
+                                           dedupe=dedupe, adjust=adjust, links=item.urls, album=name,
+                                           playlist_root=folder, playlist_key=item.key))
+            profile = f'{fmt.upper()} · {quality if quality != "Best" else "best quality"}' + adjust_label(adjust)
+            ids = [self.manager.add('Download', name, payload, profile)['id'] for name, payload in planned.values()]
+            self._queue_downloads(ids)
+            self.publish()
+            self.message(f'{len(ids)} playlist{"s" if len(ids) != 1 else ""} added to the queue.', 'success')
+            return True
+        except (ValueError, KeyError) as error:
+            self.message(str(error), 'error')
+            return False
+
     @Slot(str)
     def cancel(self,ident):
         job=self.manager.cancel(ident)
@@ -500,6 +631,33 @@ class Controller(QObject):
                     self._updates=value; n=sum(1 for v in value.values() if v.get('state')=='available')
                     self.message(f'{n} update{"s" if n!=1 else ""} available.' if n else 'Installed engines are up to date.','success' if not n else 'info')
                 self.updatesChanged.emit(); self.toolsChanged.emit()
+            elif kind == 'playlists':
+                generation, rows, errors = value
+                self._playlist_reading = False
+                if generation == self._playlist_generation:
+                    count = sum(len(item.urls) for item in self._playlists.values())
+                    size = sum(item.link_size for item in self._playlists.values())
+                    for item in rows:
+                        if item.key in self._playlists:
+                            continue
+                        count += len(item.urls)
+                        size += item.link_size
+                        if count > sources.MAX_ITEMS or size > sources.MAX_TRACK_BYTES or len(self._playlists) >= sources.MAX_PLAYLISTS:
+                            errors.append('Clear the current selection before importing more tracks.')
+                            break
+                        self._playlists[item.key] = item
+                    if errors:
+                        self.message(errors[0] + (f' ({len(errors) - 1} more)' if len(errors) > 1 else ''), 'error')
+                    elif not rows:
+                        self.message('No playlists could be read.')
+                self.playlistsChanged.emit()
+            elif kind == 'playlist-status':
+                generation, results = value
+                self._playlist_status_reading = False
+                if generation == self._playlist_status_generation:
+                    self._playlist_status = results
+                    self.playlistStatusChanged.emit()
+                self._startPlaylistStatusRead()
             elif kind=='inspect':
                 generation,which,result,error=value
                 self._inspection_workers=max(0,self._inspection_workers-1)
@@ -518,5 +676,8 @@ class Controller(QObject):
                 self._setup_log=(self._setup_log+(value or ['Finished.']))[-60:]; self.setupChanged.emit()
         changed,finished=self.manager.tick(self.tools,self._busy)
         for job in finished: self.history.save(job)
-        if finished: self.historyChanged.emit()
+        if finished:
+            self.historyChanged.emit()
+            if any(job['kind'] == 'Download' for job in finished):
+                self.downloadArchivesChanged.emit()
         if changed: self.publish()

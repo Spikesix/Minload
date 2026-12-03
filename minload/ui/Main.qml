@@ -47,6 +47,8 @@ ApplicationWindow {
     function chooseOutputFolder() { folderDialog.open() }
     function chooseToolFolder() { toolsDialog.open() }
     function chooseFiles() { fileDialog.open() }
+    function choosePlaylists() { playlistDialog.open() }
+    function choosePlaylistFolder() { playlistFolderDialog.open() }
     function confirmClearHistory() { clearSheet.open() }
     function showLogs(id) { logId = id; logSheet.open() }
     function runAgain(r) {
@@ -70,6 +72,16 @@ ApplicationWindow {
         id: fileDialog; title: "Choose media files to convert"; fileMode: FileDialog.OpenFiles
         nameFilters: ["Media (*.mp4 *.mkv *.webm *.mov *.avi *.mp3 *.m4a *.wav *.flac *.opus *.ogg *.aac *.wmv *.m4v *.ts *.flv)", "All files (*)"]
         onAccepted: { win.goTo(1); win.pageItem(1).choose(selectedFiles) }
+    }
+    FolderDialog {
+        id: playlistFolderDialog
+        title: "Choose a Google Takeout playlist folder"
+        onAccepted: { win.goTo(0); win.pageItem(0).loadLists([String(selectedFolder)]) }
+    }
+    FileDialog {
+        id: playlistDialog; title: "Choose a NewPipe backup or playlist exports"; fileMode: FileDialog.OpenFiles
+        nameFilters: ["Playlists (*.zip *.db *.csv *.m3u *.m3u8)", "All files (*)"]
+        onAccepted: { win.goTo(0); win.pageItem(0).loadLists(selectedFiles.map(String)) }
     }
     Sheet { id: closeSheet; title: "Work is still on the line"; message: "Cancel or finish the queued jobs, and let engine setup complete, before closing Minload."; cancelText: "Keep working" }
     Sheet { id: clearSheet; title: "Clear all history?"; message: "This removes the list of arrivals. Saved media files stay where they are."; confirmText: "Clear history"; danger: true; onConfirmed: backend.clearHistory() }
@@ -251,7 +263,14 @@ ApplicationWindow {
                 onDropped: function(e) {
                     var urls = e.urls || []
                     var local = urls.filter(function(u) { return String(u).indexOf("file:") === 0 })
-                    if (local.length) { win.goTo(1); win.pageItem(1).choose(local); e.acceptProposedAction(); return }
+                    if (local.length) {
+                        var lists = local.filter(function(url) { return /\.(zip|db|csv|m3u8?)$/i.test(String(url)) || /\/$/.test(String(url)) })
+                        var media = local.filter(function(url) { return lists.indexOf(url) < 0 })
+                        if (media.length) { win.goTo(1); win.pageItem(1).choose(media) }
+                        if (lists.length) { win.goTo(0); win.pageItem(0).loadLists(lists.map(String)) }
+                        e.acceptProposedAction()
+                        return
+                    }
                     var text = e.hasText ? e.text : urls.map(function(u) { return String(u) }).join("\n")
                     if (text && /^https?:\/\//.test(text.trim())) { win.goTo(0); win.pageItem(0).load(text.trim(), false); e.acceptProposedAction() }
                 }

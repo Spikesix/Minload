@@ -129,7 +129,7 @@ def installer():
     iscc = find_iscc()
     if not iscc: print('Inno Setup 6 not found: skipped the installer (portable zip only).'); return
     if (app_dir / 'data').exists(): raise SystemExit('Refusing to build the installer: a data folder exists inside the build output.')
-    if VERSION == '26.3.1':
+    if VERSION in {'26.3.1', '26.4.0'}:
         check_legacy_manifest()
     subprocess.run([iscc, '/Q', f'/DAppVersion={VERSION}', str(root / 'scripts' / 'Minload.iss')], check=True)
     out = root / f'Minload-Studio-{VERSION}-{arch}-Setup.exe'

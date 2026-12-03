@@ -2,16 +2,16 @@
 
 Minload Studio is a desktop app for downloading and converting media with **yt-dlp** and **FFmpeg**.
 
-**Source version:** 26.3.1
+**Source version:** 26.4.0 Beta
 
 ![Download page, with Adjust open](docs/screenshots/06-download.png)
 
 ## Download
 
-The [Releases page](https://github.com/Spikesix/Minload/releases/latest) contains the published Windows builds. Both 26.3.0 Beta packages contain the same app.
+The [26.3.1 Beta release](https://github.com/Spikesix/Minload/releases/tag/v26.3.1-beta) contains the published Windows packages.
 
-- **`Minload-Studio-26.3.0-win64-Setup.exe`**: installer. Installs for the current user (no admin rights), adds a Start-menu entry and an uninstaller.
-- **`Minload-Studio-26.3.0-win64-portable.zip`**: portable. Extract it anywhere and run `Minload Studio.exe`. Settings, history and engines are kept in a `data` folder next to the program.
+- **`Minload-Studio-26.3.1-win64-Setup.exe`**: installer. Installs for the current user (no admin rights), adds a Start-menu entry and an uninstaller.
+- **`Minload-Studio-26.3.1-win64-portable.zip`**: portable. Extract it to a writable folder with a short path and run `Minload Studio.exe`. Settings, history and engines are kept in a `data` folder next to the program.
 
 Requires Windows 10 or 11 (64-bit). Python is not needed.
 
@@ -20,6 +20,7 @@ The app is not code-signed, so Windows SmartScreen may show a warning on first r
 ## Features
 
 - Download video or audio from one or more links, playlists and channels
+- Download playlists kept outside a site, each into its own folder: a NewPipe backup (`.zip` or `newpipe.db`), a Google Takeout or LastWave export (`.csv`, `.m3u`), or a NewPipe share link. The selected profile’s archive shows which tracks were recorded previously
 - Preview a link before downloading (title, thumbnail, duration, available quality, size)
 - Optional adjustments for a download: a part of the video, playlist items, subtitles, file name style, speed limit
 - Write the title, artist, date and cover into downloaded files, and save the cover as a JPG beside them
@@ -52,6 +53,14 @@ Version 26.2 is a rewrite in Python and Qt Quick (PySide6). The 25.0.1 C++ versi
 | Distribution | Installer | Installer and portable zip |
 
 ## Screenshots
+
+| Import playlists (26.4.0 Beta) | Choose audio and metadata |
+|---|---|
+| <img src="docs/screenshots/17-playlist-import.png" width="360"> | <img src="docs/screenshots/18-playlist-output.png" width="360"> |
+
+| Queue the next playlist | Import at the minimum window size |
+|---|---|
+| <img src="docs/screenshots/19-playlist-queue.png" width="360"> | <img src="docs/screenshots/20-playlist-minimum.png" width="360"> |
 
 | First run | Engines being downloaded |
 |---|---|

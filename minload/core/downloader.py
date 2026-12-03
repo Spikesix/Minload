@@ -15,7 +15,7 @@ QUALITIES = ('Best', '320', '256', '192', '128')
 def valid_url(url):
     try:
         p = urlsplit(url)
-        return p.scheme in ('http', 'https') and bool(p.hostname) and not p.username and not p.password and not any(c.isspace() for c in url)
+        return p.scheme in ('http', 'https') and bool(p.hostname) and p.username is None and p.password is None and not any(c.isspace() for c in url)
     except (ValueError,TypeError,AttributeError):
         return False
 
@@ -76,8 +76,8 @@ def archive_name(kind, fmt, quality):
     return f'.minload-{kind.lower()}-{fmt}-{quality.lower()}.txt'
 
 
-def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True, info_json=None, adjust=None, staging=None):
-    if not valid_url(url):
+def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True, info_json=None, adjust=None, staging=None, batch=None, album=None):
+    if batch is None and not valid_url(url):
         raise ValueError('Enter a valid HTTP or HTTPS media URL.')
     if kind not in ('Audio', 'Video') or fmt not in (AUDIO if kind == 'Audio' else VIDEO):
         raise ValueError('Unsupported output format.')
@@ -133,12 +133,22 @@ def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True,
         # WAV and FLAC have no chapters, and a part would carry the whole video's chapters at the wrong times.
         # yt-dlp adds chapters along with the metadata unless told not to, so the choice is always explicit.
         args += ['--embed-metadata', '--embed-chapters' if fmt not in ('wav', 'flac') and not clip else '--no-embed-chapters']
+        if kind == 'Audio' and album:
+            # A leading marker makes this a literal rather than a metadata field name.
+            literal = '#' + album.replace('%', '%%').replace(':', r'\:')
+            args += ['--parse-metadata', f'pre_process:{literal}:#(?P<meta_album>.+)',
+                     '--parse-metadata', 'pre_process:%(album,series|)s:(?P<meta_album>.+)']
+        elif kind == 'Audio' and playlist:
+            args += ['--parse-metadata', '%(album,series,playlist_title|)s:(?P<meta_album>.+)']
     if a['cover'] and fmt in COVER_FORMATS: args += ['--embed-thumbnail']
     if a['coverFile']:
         # One JPG beside each file, named like it. JPG because many players and file managers do not read WebP;
         # no playlist-level image, so a playlist folder holds exactly one picture per item.
         args += ['--write-thumbnail', '--convert-thumbnails', 'jpg', '--no-write-playlist-metafiles']
     if a['rate']: args += ['--limit-rate', f'{a["rate"]}M']
+    if batch is not None:
+        # Keep going on an unavailable entry, while failed postprocessing stays a failure.
+        return [tools['yt-dlp'], *args, '--no-abort-on-error', '--playlist-items', '1', '--batch-file', str(batch)]
     if info_json and Path(info_json).is_file():
         return [tools['yt-dlp'], *args, '--load-info-json', str(info_json)]
     return [tools['yt-dlp'], *args, '--', url]

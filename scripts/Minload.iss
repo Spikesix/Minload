@@ -50,7 +50,7 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-#if AppVersion == "26.3.1"
+#if AppVersion == "26.3.1" || AppVersion == "26.4.0"
   #include "Clean-Legacy-26.3.0.iss"
 #endif
 
