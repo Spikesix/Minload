@@ -4,14 +4,14 @@ Minload Studio is a desktop app for downloading and converting media with **yt-d
 
 **Source version:** 26.4.0 Beta
 
-![Download page, with Adjust open](docs/screenshots/06-download.png)
+![Download page showing imported playlists and their archive status](docs/screenshots/17-playlist-import.png)
 
 ## Download
 
-The [26.3.1 Beta release](https://github.com/Spikesix/Minload/releases/tag/v26.3.1-beta) contains the published Windows packages.
+Download the Windows packages and SHA-256 checksums from [Minload Studio 26.4.0 Beta](https://github.com/Spikesix/Minload/releases/tag/v26.4.0-beta).
 
-- **`Minload-Studio-26.3.1-win64-Setup.exe`**: installer. Installs for the current user (no admin rights), adds a Start-menu entry and an uninstaller.
-- **`Minload-Studio-26.3.1-win64-portable.zip`**: portable. Extract it to a writable folder with a short path and run `Minload Studio.exe`. Settings, history and engines are kept in a `data` folder next to the program.
+- **`Minload-Studio-26.4.0-win64-Setup.exe`** installs for the current user and adds a Start menu entry and an uninstaller.
+- **`Minload-Studio-26.4.0-win64-portable.zip`** runs from a writable folder with a short path. Extract the ZIP and open `Minload Studio.exe`. To upgrade a portable copy, extract the new ZIP to a fresh folder and copy the old `data` folder beside the new executable.
 
 Requires Windows 10 or 11 (64-bit). Python is not needed.
 
@@ -20,7 +20,7 @@ The app is not code-signed, so Windows SmartScreen may show a warning on first r
 ## Features
 
 - Download video or audio from one or more links, playlists and channels
-- Download playlists kept outside a site, each into its own folder: a NewPipe backup (`.zip` or `newpipe.db`), a Google Takeout or LastWave export (`.csv`, `.m3u`), or a NewPipe share link. The selected profile’s archive shows which tracks were recorded previously
+- Import NewPipe backups (`.zip` or `newpipe.db`), Google Takeout CSV exports, LastWave CSV exports, M3U/M3U8 playlists and NewPipe share links. Choose a folder per playlist and check which tracks the download archive already lists for the selected format and quality
 - Preview a link before downloading (title, thumbnail, duration, available quality, size)
 - Optional adjustments for a download: a part of the video, playlist items, subtitles, file name style, speed limit
 - Write the title, artist, date and cover into downloaded files, and save the cover as a JPG beside them
@@ -32,7 +32,7 @@ The app is not code-signed, so Windows SmartScreen may show a warning on first r
 
 ## Changes
 
-See [CHANGELOG.md](CHANGELOG.md). Version 26.3 adds the Adjust step for downloads and conversions, embedded metadata and cover options, and fixes downloads into folders with long paths.
+Version 26.4 adds playlist imports and improves the existing audio metadata and download queue. See the [changelog](CHANGELOG.md) for the full list and contributor credits.
 
 ### What changed from 25.0.1
 
@@ -54,13 +54,11 @@ Version 26.2 is a rewrite in Python and Qt Quick (PySide6). The 25.0.1 C++ versi
 
 ## Screenshots
 
-| Import playlists (26.4.0 Beta) | Choose audio and metadata |
+| Choose audio and metadata | Queue the next playlist |
 |---|---|
-| <img src="docs/screenshots/17-playlist-import.png" width="360"> | <img src="docs/screenshots/18-playlist-output.png" width="360"> |
+| <img src="docs/screenshots/18-playlist-output.png" width="360"> | <img src="docs/screenshots/19-playlist-queue.png" width="360"> |
 
-| Queue the next playlist | Import at the minimum window size |
-|---|---|
-| <img src="docs/screenshots/19-playlist-queue.png" width="360"> | <img src="docs/screenshots/20-playlist-minimum.png" width="360"> |
+[Playlist import at the minimum window size](docs/screenshots/20-playlist-minimum.png)
 
 | First run | Engines being downloaded |
 |---|---|

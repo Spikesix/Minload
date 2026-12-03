@@ -2,13 +2,22 @@
 
 ## 26.4.0 Beta
 
-- Use the playlist title as an album fallback for audio with metadata enabled, when the track has no album or series.
-- Import NewPipe backups, Takeout CSV, LastWave CSV or M3U, and YouTube share links. Choose playlists and their output folders while another download runs.
-- Compare YouTube tracks with the selected format and quality's download archive. Batch downloads continue past unavailable entries and report failures and name conflicts separately.
-- Show progress across the whole imported playlist and show saved files in the result even when a later track fails.
-- Keep playlist selection and folder edits usable by keyboard, including at the minimum window size.
-- Preserve settings, history and saved media during installer upgrades. Direct upgrades from 26.3.0 still remove only obsolete DLLs verified against the original package.
-- Album fallback, playlist import and queue improvements are based on contributions by SKOHscripts in [PR #1](https://github.com/Spikesix/Minload/pull/1), [PR #2](https://github.com/Spikesix/Minload/pull/2) and [PR #6](https://github.com/Spikesix/Minload/pull/6).
+### Added
+
+- Import playlists from NewPipe backups and share links, Google Takeout CSV exports, LastWave CSV exports, and M3U/M3U8 files. Select playlists and name their output folders before queueing.
+- Compare imported YouTube tracks with the download archive for the selected format and quality.
+
+### Improved
+
+- Audio metadata uses the playlist title as the album when metadata writing is enabled and the track has neither an album nor a series.
+- The download queue accepts another playlist while a job is active. It shows progress across the whole imported playlist, continues past unavailable tracks, and reports saved files, failures and filename conflicts.
+- Playlist selection and folder editing keep keyboard focus and fit the minimum window size.
+
+### Installer
+
+- Upgrade checks from 26.3.0 and 26.3.1 confirm that settings, history and saved media are preserved. Direct upgrades from 26.3.0 retain the 26.3.1 safeguard that removes only obsolete program DLLs verified against the original package.
+
+Thanks to SKOHscripts for the album fallback, playlist import and queue contributions. [PR #1](https://github.com/Spikesix/Minload/pull/1) · [PR #2](https://github.com/Spikesix/Minload/pull/2) · [PR #6](https://github.com/Spikesix/Minload/pull/6)
 
 ## 26.3.1
 
