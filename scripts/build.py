@@ -14,9 +14,9 @@ import os, platform, shutil, subprocess, sys, zipfile
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
 sys.path.insert(0, str(root))
-from minload.controller import APP_VERSION  # noqa: E402
+from minload import __version__  # noqa: E402
 
-VERSION = APP_VERSION + '.0'
+VERSION = __version__.partition('b')[0]
 NAME = 'Minload Studio'
 work = root / 'build'
 dist = root / 'dist'
@@ -129,9 +129,20 @@ def installer():
     iscc = find_iscc()
     if not iscc: print('Inno Setup 6 not found: skipped the installer (portable zip only).'); return
     if (app_dir / 'data').exists(): raise SystemExit('Refusing to build the installer: a data folder exists inside the build output.')
+    if VERSION == '26.3.1':
+        check_legacy_manifest()
     subprocess.run([iscc, '/Q', f'/DAppVersion={VERSION}', str(root / 'scripts' / 'Minload.iss')], check=True)
     out = root / f'Minload-Studio-{VERSION}-{arch}-Setup.exe'
     print(f'Installer: {out} ({out.stat().st_size / 1048576:.1f} MB)')
+
+
+def check_legacy_manifest():
+    manifest = root / 'scripts' / 'Legacy-26.3.0-DLLs.iss'
+    for line in manifest.read_text(encoding='ascii').splitlines():
+        if '|' in line:
+            relative = line.strip().split('|', 1)[0].removeprefix("'")
+            if (app_dir / relative).exists():
+                raise SystemExit(f'Legacy cleanup would remove a file in the new payload: {relative}')
 
 
 if __name__ == '__main__':

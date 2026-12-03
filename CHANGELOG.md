@@ -1,5 +1,12 @@
 # Changelog
 
+## 26.3.1
+
+- Downloads finish in a private work folder before Minload publishes the media and records it in the download archive. Interrupted jobs can be retried without adopting partial output.
+- Downloads to the same folder coordinate across Minload windows. Existing files are kept on name collisions.
+- Windows stops the whole engine process tree on cancel or application exit.
+- Based on the staging fix contributed by SKOHscripts in [PR #5](https://github.com/Spikesix/Minload/pull/5).
+
 ## 26.3.0 Beta
 
 ### Added

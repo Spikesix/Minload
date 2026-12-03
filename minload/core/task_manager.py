@@ -1,9 +1,13 @@
 """One active job at a time; GUI receives events and never blocks on a child."""
 import os, threading, queue, uuid, tempfile, shutil, time
 from pathlib import Path
-from . import downloader, converter
+from contextlib import ExitStack
+from . import download_staging, downloader, converter
 from .process_manager import ProcessManager, Cancelled
 from .metadata import friendly
+
+FINAL = ("Completed", "Failed", "Cancelled")
+
 
 def clock(seconds):
     try: n=max(0,int(seconds))
@@ -13,7 +17,7 @@ def clock(seconds):
 
 class TaskManager:
     def __init__(self):
-        self.jobs=[]; self.events=queue.Queue(); self.runner=None; self.active=None; self.thread=None
+        self.jobs=[]; self.events=queue.Queue(); self.runner=None; self.active=None; self.thread=None; self.result=None
     def add(self, kind, title, payload, profile=''):
         source=payload.get('url') or payload.get('source') or ''
         job={'id':uuid.uuid4().hex,'kind':kind,'title':title,'payload':payload,'status':'Queued','progress':0,'detail':'','output':'','logs':[],
@@ -34,10 +38,17 @@ class TaskManager:
             job=next(j for j in self.jobs if j['id']==ident); changed=True
             if 'log' in event:
                 job['logs'].append(event.pop('log')); job['logs']=job['logs'][-500:]
-            if job['status']=='Cancelling' and event.get('status') not in ('Completed','Failed','Cancelled'): event.pop('status',None)
-            job.update(event)
-            if job['status'] in ('Completed','Failed','Cancelled'):
-                finished.append(job); self.active=None; self.runner=None
+            if event.get('status') in FINAL:
+                self.result = event
+            else:
+                if job['status']=='Cancelling': event.pop('status', None)
+                job.update(event)
+        if self.result is not None and not self.thread.is_alive():
+            self.thread.join()
+            self.active.update(self.result)
+            finished.append(self.active)
+            self.active = self.runner = self.thread = self.result = None
+            changed = True
         if not blocked and self.active is None:
             job=next((x for x in self.jobs if x['status']=='Queued'),None)
             if job:
@@ -46,13 +57,40 @@ class TaskManager:
         return changed,finished
     def _work(self, job, tools, runner):
         payload=job['payload']; outputs=[]; temp=None; job_logs=[]
+        resources = ExitStack()
         def emit(**kw):
             if 'log' in kw: job_logs.append(kw['log']); del job_logs[:-80]
             self.events.put((job['id'],kw))
         try:
             if job['kind']=='Download':
-                args=downloader.command(tools,**payload)
-                state={'part':0,'parts':1,'stage':''}
+                folder = Path(payload['folder']).expanduser().resolve()
+                # Validate before creating a lock or staging directory.
+                downloader.command(tools, **payload)
+                emit(stage='Waiting for the output folder')
+                resources.enter_context(download_staging.output_lock(folder, runner.cancelled))
+                archive = folder / downloader.archive_name(payload['kind'], payload['fmt'], payload['quality'])
+                staged = None
+                cover = bool((payload.get('adjust') or {}).get('coverFile'))
+
+                def close_stage(path, identity):
+                    if not download_staging.discard(path, identity):
+                        emit(log='Could not remove the private work folder: ' + str(path))
+
+                def prepare(options):
+                    nonlocal staged, record_archive
+                    def command(path):
+                        return downloader.command(tools, **options, staging=path)
+                    staged = download_staging.create_stage(folder, command)
+                    resources.callback(close_stage, staged, download_staging.stamp(staged))
+                    args = command(staged)
+                    record_archive = '--download-archive' in args
+                    if record_archive:
+                        download_staging.seed_archive(archive, staged / '.a')
+                    return args
+
+                record_archive = False
+                args = prepare(payload)
+                state={'part':0,'parts':1,'stage':'','skipped':0,'collisions':0,'errors':0}
                 def stage(text):
                     if text and text!=state['stage']: state['stage']=text; emit(stage=text)
                 def on_line(line):
@@ -67,11 +105,31 @@ class TaskManager:
                             emit(part=state['part'],parts=state['parts'])
                         if 'stage' in e: stage(e['stage'])
                         emit(log=e.get('log',line)); return
-                    if 'skipped' in e: stage(e['stage']); emit(log=line); return
+                    if 'skipped' in e:
+                        state['skipped'] += 1
+                        stage(e['stage']); emit(log=line); return
+                    if line.startswith('ERROR:'):
+                        state['errors'] += 1
                     if 'title' in e:
                         if job['title']==payload.get('url') and e['title']: job['title']=e['title']; emit(title=e['title'])
                     elif 'file' in e:
-                        if isinstance(e['file'],str): outputs.append(e['file']); emit(output=e['file'])
+                        receipt = e['file']
+                        if not isinstance(receipt, dict):
+                            raise RuntimeError('yt-dlp did not report a finished file.')
+                        if runner.cancelled.is_set():
+                            raise Cancelled()
+                        try:
+                            target, notes = download_staging.publish_download(receipt, staged, folder, payload['fmt'], cover)
+                        except FileExistsError:
+                            state['collisions'] += 1
+                            emit(log='Kept an existing file in the output folder.')
+                            return
+                        outputs.append(str(target))
+                        emit(output=str(target))
+                        for note in notes:
+                            emit(log=note)
+                        if record_archive:
+                            download_staging.append_archive(archive, receipt.get('extractor_key'), receipt.get('id'))
                     elif e.get('phase')=='Processing':
                         if e.get('stage'): stage(e['stage'])
                         emit(status='Processing',progress=-1,speed='',size='',eta='')
@@ -98,8 +156,20 @@ class TaskManager:
                     # The saved preview may have expired (stream links are short-lived); read the link again once.
                     retry=dict(payload); retry.pop('info_json',None); state.update(part=0,parts=1,stage='')
                     emit(stage='Reading the link again',progress=-1,log='Saved preview was refused; reading the link again.')
-                    runner.run(downloader.command(tools,**retry),on_line)
-                emit(status='Completed',progress=100,detail=(f'{len(outputs)} file saved' if len(outputs)==1 else f'{len(outputs)} files saved') if outputs else 'Nothing new: already in this folder',output=outputs[-1] if outputs else '',speed='',eta='',stage='Saved' if outputs else 'Already in this folder')
+                    state.update(skipped=0, collisions=0, errors=0)
+                    runner.run(prepare(retry), on_line)
+                if state['errors']:
+                    raise RuntimeError('yt-dlp reported a failed download or postprocessing step.')
+                if not outputs and not state['skipped']:
+                    if state['collisions']:
+                        raise RuntimeError('An existing file has the same name. It was kept and the download was not archived.')
+                    raise RuntimeError('No completed download was produced.')
+                detail = (f'{len(outputs)} file{"s" if len(outputs) != 1 else ""} saved' if outputs
+                          else 'Nothing new: already in this folder')
+                if state['collisions']:
+                    detail += f" · {state['collisions']} existing file(s) kept"
+                emit(status='Completed', progress=100, detail=detail, output=outputs[-1] if outputs else '',
+                     speed='', eta='', stage='Saved' if outputs else 'Already in this folder')
             else:
                 target=converter.destination(payload['source'],payload['folder'],payload['fmt'])
                 adjust=payload.get('adjust') or {}
@@ -130,12 +200,7 @@ class TaskManager:
                 # Publish without replacing an existing file, even if another app created it.
                 if not staged.is_file(): raise RuntimeError('No conversion output was produced.')
                 if runner.cancelled.is_set(): raise Cancelled()
-                try: os.link(staged,target)
-                except OSError:
-                    with staged.open('rb') as src, target.open('xb') as dst:
-                        try: shutil.copyfileobj(src,dst)
-                        except Exception:
-                            dst.close(); target.unlink(missing_ok=True); raise
+                download_staging.publish_file(staged, target)
                 emit(status='Completed',progress=100,detail='File saved'+(' · '+notes[0] if notes else ''),output=str(target),eta='',stage='Saved')
         except Cancelled:
             # A playlist may have saved some items before the stop; say so instead of claiming nothing arrived.
@@ -146,4 +211,5 @@ class TaskManager:
             reason=next((l for l in reversed(job_logs) if l.startswith('ERROR')),'') or str(e)
             emit(status='Failed',detail=friendly(reason),log=str(e))
         finally:
+            resources.close()
             if temp: shutil.rmtree(temp,ignore_errors=True)

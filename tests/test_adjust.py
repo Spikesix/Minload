@@ -127,10 +127,20 @@ class Adjust(unittest.TestCase):
 
     def test_cancelled_playlist_says_what_was_saved(self):
         from unittest.mock import patch
-        saved = self.root / 'first.mp4'; saved.write_text('x')
-        script = 'import time; print(' + repr('MINLOAD_FILE ' + json.dumps(str(saved))) + ', flush=True); time.sleep(20)'
-        tm = TaskManager(); job = tm.add('Download', 'list', {})
-        with patch.object(d, 'command', return_value=[sys.executable, '-c', script]):
+        saved = self.root / 'first.mp4'
+
+        def command(tools, staging=None, **options):
+            if staging is None:
+                return []
+            path = staging / '1-first.mp4'
+            receipt = json.dumps({'filepath': str(path)})
+            script = (f'from pathlib import Path; import time; Path({str(path)!r}).write_bytes(b"fixture"); '
+                      f'print({("MINLOAD_FILE " + receipt)!r}, flush=True); time.sleep(20)')
+            return [sys.executable, '-c', script]
+
+        tm = TaskManager()
+        job = tm.add('Download', 'list', dict(folder=str(self.root), kind='Video', fmt='mp4', quality='Best'))
+        with patch.object(d, 'command', side_effect=command):
             until = time.monotonic() + 60
             while time.monotonic() < until and not job.get('output'): tm.tick({}); time.sleep(.05)
             tm.cancel(job['id']); wait(self, tm, {})

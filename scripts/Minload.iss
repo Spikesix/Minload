@@ -50,6 +50,10 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+#if AppVersion == "26.3.1"
+  #include "Clean-Legacy-26.3.0.iss"
+#endif
+
 // Updates keep the data folder. Uninstalling asks before removing it, because it holds the user's history and downloaded engines.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var

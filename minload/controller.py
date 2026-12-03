@@ -8,9 +8,9 @@ from .core.task_manager import TaskManager
 from .core.settings import Settings
 from .core.history import History
 from .core.paths import data_root, project_root
+from . import __version__ as APP_VERSION
 
 FINAL = ('Completed','Failed','Cancelled')
-APP_VERSION = '26.3'
 DOWNLOAD_EXTRAS = ('metadata', 'cover', 'coverFile')
 ENGINE_INFO = {
     'yt-dlp': {'name': 'yt-dlp', 'role': 'Reads links and downloads media', 'needed': 'Download',

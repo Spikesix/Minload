@@ -5,7 +5,7 @@ import json
 import math
 import re
 from .paths import data_root, path_limit, units
-from . import timecode
+from . import download_staging, timecode
 
 AUDIO = ('mp3', 'wav', 'flac', 'm4a', 'opus', 'webm')
 VIDEO = ('mp4', 'mkv', 'webm')
@@ -72,7 +72,11 @@ def clean(adjust, kind='Video', playlist=False):
             'subLangs': langs, 'autoSubs': bool(a.get('autoSubs')), 'rate': rate, 'name': name, 'exact': bool(a.get('exact')) and kind == 'Video',
             'metadata': bool(a.get('metadata') or a.get('embed')), 'cover': bool(a.get('cover') or a.get('embed')), 'coverFile': bool(a.get('coverFile'))}
 
-def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True, info_json=None, adjust=None):
+def archive_name(kind, fmt, quality):
+    return f'.minload-{kind.lower()}-{fmt}-{quality.lower()}.txt'
+
+
+def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True, info_json=None, adjust=None, staging=None):
     if not valid_url(url):
         raise ValueError('Enter a valid HTTP or HTTPS media URL.')
     if kind not in ('Audio', 'Video') or fmt not in (AUDIO if kind == 'Audio' else VIDEO):
@@ -86,19 +90,29 @@ def command(tools, url, folder, kind, fmt, quality, playlist=False, dedupe=True,
     clip = a['start'] is not None or a['end'] is not None
     profile = f'{kind.lower()}-{fmt}-{quality.lower()}'
     clip_tag = f' [part {timecode.tag(a["start"] or 0)}-{timecode.tag(a["end"]) if a["end"] is not None else "end"}]' if clip else ''
-    stem = stem_template(a['name'], profile, clip_tag, folder)
+    if staging is None:
+        stem = stem_template(a['name'], profile, clip_tag, folder)
+        receipt = 'after_move:MINLOAD_FILE %(filepath)j'
+        paths = ['--paths', str(folder)]
+    else:
+        # Keep the published filename within its budget as well as the engine's private name.
+        budget = max((str(folder), str(staging) + 'x' * download_staging.ITEM_ROOM), key=units)
+        stem = '%(autonumber)d-' + stem_template(a['name'], profile, clip_tag, budget)
+        receipt = 'after_move:MINLOAD_FILE %(.{filepath,id,extractor_key,requested_subtitles})j'
+        paths = ['--paths', str(staging), '--paths', 'temp:' + str(staging)]
     args = ['--cache-dir', str(data_root() / 'cache' / 'yt-dlp'), '--ignore-config', '--no-plugin-dirs', '--newline', '--no-color', '--windows-filenames', '--no-overwrites', '--no-mtime',
             '--progress', '--no-simulate', '--progress-template', 'download:MINLOAD_PROGRESS %(progress)j',
             '--progress-template', 'postprocess:MINLOAD_POST %(progress)j',
             '--print', 'before_dl:MINLOAD_TITLE %(title)j',
-            '--print', 'after_move:MINLOAD_FILE %(filepath)j', '--no-quiet', '--ffmpeg-location', tools['ffmpeg'],
-            '--paths', str(folder), '-o', stem + '.%(ext)s',
+            '--print', receipt, '--no-quiet', '--ffmpeg-location', tools['ffmpeg'],
+            *paths, '-o', stem + '.%(ext)s',
             '--yes-playlist' if playlist else '--no-playlist']
     if tools.get('deno'):
         args += ['--js-runtimes', 'deno:' + tools['deno']]
     if dedupe and not clip:
         # Per folder and output profile so MP3 never blocks a subsequent MP4. A part never marks the whole video as saved.
-        args += ['--download-archive', str(folder / f'.minload-{profile}.txt')]
+        archive = staging / '.a' if staging is not None else folder / archive_name(kind, fmt, quality)
+        args += ['--download-archive', str(archive)]
     if kind == 'Audio':
         if fmt == 'webm':
             args += ['-f', 'bestaudio[ext=webm]', '--remux-video', 'webm']

@@ -45,10 +45,20 @@ class Core(unittest.TestCase):
     def test_queue_fake_download(self):
         # Substitute a deterministic local command for the network extractor.
         from unittest.mock import patch
-        tm=TaskManager(); tm.add('Download','test',{})
-        with patch.object(d,'command',return_value=[sys.executable,'-c','print(\'MINLOAD_PROGRESS {"downloaded_bytes":10,"total_bytes":20}\'); print(\'MINLOAD_FILE "test.mp4"\')']):
+        def command(tools, staging=None, **options):
+            if staging is None:
+                return []
+            path = staging / '1-test.mp4'
+            receipt = json.dumps({'filepath': str(path)})
+            script = (f'from pathlib import Path; Path({str(path)!r}).write_bytes(b"fixture"); '
+                      f'print({("MINLOAD_FILE " + receipt)!r})')
+            return [sys.executable, '-c', script]
+
+        tm=TaskManager(); tm.add('Download','test',dict(folder=str(self.root), kind='Video', fmt='mp4', quality='Best'))
+        with patch.object(d, 'command', side_effect=command):
             self.wait(tm,{})
-        self.assertEqual(tm.jobs[0]['status'],'Completed'); self.assertEqual(tm.jobs[0]['output'],'test.mp4')
+        self.assertEqual(tm.jobs[0]['status'],'Completed')
+        self.assertEqual(tm.jobs[0]['output'],str(self.root/'test.mp4'))
     def wait(self,tm,tools):
         until=time.monotonic()+120
         while time.monotonic()<until:

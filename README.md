@@ -2,13 +2,13 @@
 
 Minload Studio is a desktop app for downloading and converting media with **yt-dlp** and **FFmpeg**.
 
-**Version:** 26.3.0 Beta
+**Source version:** 26.3.1
 
 ![Download page, with Adjust open](docs/screenshots/06-download.png)
 
 ## Download
 
-Get it from the [Releases page](https://github.com/Spikesix/Minload/releases/latest). There are two files; both contain the same app.
+The [Releases page](https://github.com/Spikesix/Minload/releases/latest) contains the published Windows builds. Both 26.3.0 Beta packages contain the same app.
 
 - **`Minload-Studio-26.3.0-win64-Setup.exe`**: installer. Installs for the current user (no admin rights), adds a Start-menu entry and an uninstaller.
 - **`Minload-Studio-26.3.0-win64-portable.zip`**: portable. Extract it anywhere and run `Minload Studio.exe`. Settings, history and engines are kept in a `data` folder next to the program.
